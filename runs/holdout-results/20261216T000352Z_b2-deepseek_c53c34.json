@@ -7,6 +7,6 @@
   "ref": "79ec861064caf8842450fd4a25818dad068b0f93",
   "holdout_passed": true,
   "returncode": 0,
-  "stdout": ".                                                                        [100%]\n1 passed in 0.09s\n",
+  "stdout": ".                                                                        [100%]\n1 passed in 0.10s\n",
   "stderr": ""
 }

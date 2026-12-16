@@ -33,6 +33,7 @@ converge_pipeline,20261216T205131Z_b2-m4rev_8c94ac,b2-m4rev,m4rev,disabled,VERIF
 converge_pipeline,20261216T210202Z_b3-m4rev_ac1a50,b3-m4rev,m4rev,disabled,FAILED,False,3,3,0,0,1365.08,7,524147,437064,95053,0.010111,,
 converge_pipeline,20261216T212452Z_b4-m4rev_fc1da4,b4-m4rev,m4rev,disabled,VERIFIED,True,1,0,0,0,331.99,3,148432,116626,21991,0.002105,c5374dec5668320f0ad2e0a02fa4c58892094329,cd901be37294bb73b3d802b811c367660f95cd42
 converge_pipeline,20261216T213025Z_b5-m4rev_6e4547,b5-m4rev,m4rev,disabled,FAILED,False,2,3,0,0,443.63,5,1304689,1132098,134032,0.010464,,
+converge_pipeline,20261216T230128Z_b2-foureyes_03698f,b2-foureyes,foureyes,FAIL,VERIFIED,True,1,0,0,0,403.07,5,191064,120514,26209,0.176564,5d3334f8560b377a27a084da7c60b1104f72674b,f39438cfe19abe7b9ff769992684acbe2286af9b
 arm_a_oneshot,20261216T113156Z_oneshot-b1-deepseek_bd5068,b1-oneshot-deepseek,oneshot-deepseek,disabled,D1_PASS,True,1,0,0,0,34.48,1,47922,40704,2422,0.002256,d8688596917c96c26869eafac37e108294e1bcbf,
 arm_a_oneshot,20261216T113231Z_oneshot-b2-deepseek_2b26b5,b2-oneshot-deepseek,oneshot-deepseek,disabled,D1_PASS,True,1,0,0,0,42.46,1,116010,107008,3856,0.004227,6ca512082852f68275dc6d0881c656dde2e83539,
 arm_a_oneshot,20261216T113314Z_oneshot-b3-deepseek_088912,b3-oneshot-deepseek,oneshot-deepseek,disabled,D1_PASS,True,1,0,0,0,58.45,1,74550,67200,4063,0.003527,f7827515a9050afd7673579b7ab031e36d4f9102,

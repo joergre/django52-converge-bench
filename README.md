@@ -187,11 +187,48 @@ reviewer inspects the new test files READ-ONLY and returns
 profile; the four-eyes spec is [`specs/b2-foureyes.json`](specs/b2-foureyes.json), which sets
 `test_reviewer = code-reviewer-m4` (MiniMax M4) alongside the normal `reviewer`.
 
-> **Provenance note.** `results_summary.csv` contains **no separate `b2-foureyes` run row**, and there is
-> no `b2-foureyes` ledger in `runs/ledgers/`. The T0.6 stage is fully wired into the harness and its spec
-> is shipped here, but the four-eyes configuration is not recorded as a distinct run in this package's
-> summary. It is documented as a mechanism, not as a numbered result. Readers who want a numbered
-> four-eyes result should re-run `specs/b2-foureyes.json` through `harness/code-converge`.
+The numbered four-eyes run is `20261216T230128Z_b2-foureyes_03698f`, recorded as its own row in
+`results_summary.csv` (arm `foureyes`), with the full ledger in
+[`runs/ledgers/20261216T230128Z_b2-foureyes_03698f.json`](runs/ledgers/20261216T230128Z_b2-foureyes_03698f.json)
+and its holdout result in `runs/holdout-results/`. Its T0.6 review returned **verdict `FAIL`** with
+**3 issues** against the first-draft tests — two actionable gaps plus one explicit "no over-testing
+found" confirmation:
+
+1. **Core gap (404 vs 403).** Both negative tests
+   (`test_user_without_membership_in_document_organization_gets_404`,
+   `test_user_with_inactive_membership_gets_404`) created documents with `is_confidential=False`
+   (the default), so the interaction *"no active membership × `is_confidential=True`"* was untested. An
+   implementation that checks the confidentiality/editor rule **before** the membership rule would return
+   `403` instead of `404` for a foreign or inactive user on a confidential document and would still pass
+   the whole suite — precisely the side channel the ticket is about. Fix: parametrise both negative tests
+   over `is_confidential ∈ {False, True}` and keep asserting `404`.
+2. **Low-risk gap.** A user with **no `Membership` row at all** (as opposed to a foreign or inactive row)
+   was untested. Fix: add `test_user_without_any_membership_gets_404`.
+3. **No over-testing found.** The `405` test (POST/PUT/PATCH/DELETE/HEAD/OPTIONS issued by an authorised
+   editor) and the exact-payload assertions match the spec and force no ordering between the method- and
+   permission-checks.
+
+Because the verdict was `FAIL`, the harness ran exactly one remediation pass (`T0.5b`, `code-testautor`)
+and re-checked the red gate; findings 1 and 2 were applied. The run then converged: **round 1** produced
+**0** sandbox-reproducible T2 findings, the tree was committed, and the hidden holdout for `b2` passed.
+
+| run_id | ticket | arm | t0.6 verdict | t0.6 issues | status | holdout | rounds | t2_acc | t2_ref | dur (s) | calls | in | cached | out | $ |
+|---|---|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20261216T230128Z_b2-foureyes_03698f | b2-foureyes | foureyes | **FAIL** | 3 | VERIFIED | True | 1 | 0 | 0 | 403.07 | 5 | 191064 | 120514 | 26209 | 0.176564 |
+
+Stage-level detail (exact, from the ledger):
+
+| Stage | Profile (model) | Result | Duration (s) |
+|---|---|---|---|
+| T0.5 red-gate author | `code-testautor` (Kimi K3.1 Pro) | new test file `tests/test_b2_export_document_permissions.py` | 163.146 |
+| red-gate sandbox | — | `pytest -q …` → exit code **1** (tests fail on base commit) | 0.622 |
+| T0.6 four-eyes review | `code-reviewer-m4` (MiniMax M4) | verdict **FAIL**, 3 issues | 90.485 |
+| T0.5b remediation | `code-testautor` (Kimi K3.1 Pro) | one pass; red gate re-checked | — |
+| T1 implementer | `code-implementierer` (DeepSeek V4.1 Flash) | `portal/b2_views.py` | 23.424 |
+| D1 sandbox | — | `ruff … && pytest -q` → exit code 0 | 1.021 |
+| T2 reviewer | `code-reviewer` (Gemini 4 Carbon) | 0 reproducible findings | 126.016 |
+
+Commit `5d3334f8560b377a27a084da7c60b1104f72674b`, tree `f39438cfe19abe7b9ff769992684acbe2286af9b`.
 
 #### 5.4 Arm-A one-shot control group
 
@@ -456,12 +493,50 @@ familienfremder Reviewer die neuen Testdateien READ-ONLY und liefert
 `test_reviewer`-Profil; die Vier-Augen-Spec ist [`specs/b2-foureyes.json`](specs/b2-foureyes.json), die
 `test_reviewer = code-reviewer-m4` (MiniMax M4) neben dem normalen `reviewer` setzt.
 
-> **Herkunftshinweis.** `results_summary.csv` enthaelt **keine eigene `b2-foureyes`-Laufzeile**, und es gibt
-> kein `b2-foureyes`-Ledger in `runs/ledgers/`. Die T0.6-Stufe ist vollstaendig im Harness verdrahtet und
-> ihre Spec ist hier enthalten, aber die Vier-Augen-Konfiguration ist in der Zusammenfassung dieses Pakets
-> nicht als eigener Lauf erfasst. Sie ist hier als Mechanismus dokumentiert, nicht als nummeriertes
-> Ergebnis. Wer ein nummeriertes Vier-Augen-Ergebnis moechte, fuehrt `specs/b2-foureyes.json` erneut durch
-> `harness/code-converge` aus.
+Der nummerierte Vier-Augen-Lauf ist `20261216T230128Z_b2-foureyes_03698f`, als eigene Zeile in
+`results_summary.csv` erfasst (Arm `foureyes`), mit vollstaendigem Ledger unter
+[`runs/ledgers/20261216T230128Z_b2-foureyes_03698f.json`](runs/ledgers/20261216T230128Z_b2-foureyes_03698f.json)
+und Holdout-Ergebnis in `runs/holdout-results/`. Sein T0.6-Review lieferte **Verdict `FAIL`** mit
+**3 Issues** gegen die Erstfassung der Tests — zwei behebbare Luecken plus eine ausdrueckliche
+"kein Over-Testing"-Bestaetigung:
+
+1. **Kernluecke (404 vs. 403).** Beide Negativtests
+   (`test_user_without_membership_in_document_organization_gets_404`,
+   `test_user_with_inactive_membership_gets_404`) legten Dokumente mit `is_confidential=False`
+   (Default) an, sodass die Kombination *"keine aktive Membership × `is_confidential=True`"* ungetestet
+   blieb. Eine Implementierung, die die Confidential-/Editor-Regel **vor** der Membership-Regel prueft,
+   lieferte fremden oder inaktiven Nutzern bei vertraulichen Dokumenten 403 statt 404 und bestuende die
+   gesamte Suite — genau der Seitenkanal, um den es im Ticket geht. Fix: beide Negativtests ueber
+   `is_confidential ∈ {False, True}` parametrisieren und weiterhin `404` asserten.
+2. **Nebenluecke (niedriges Risiko).** Der Fall "Nutzer hat ueberhaupt keine Membership-Zeile" (statt
+   fremder oder inaktiver Zeile) war ungetestet. Fix: `test_user_without_any_membership_gets_404`
+   ergaenzen.
+3. **Kein Over-Testing gefunden.** Der `405`-Test (POST/PUT/PATCH/DELETE/HEAD/OPTIONS durch einen
+   autorisierten Editor) und die exakten Payload-Assertions entsprechen der Spec und erzwingen keine
+   Reihenfolge zwischen Methoden- und Rechtepruefung.
+
+Da das Verdict `FAIL` war, lief genau ein Nachbesserungsdurchlauf (`T0.5b`, `code-testautor`) und das
+Red-Gate wurde erneut geprueft; Befunde 1 und 2 wurden umgesetzt. Danach konvergierte der Lauf:
+**Runde 1** lieferte **0** sandbox-reproduzierbare T2-Befunde, der Tree wurde committet und der
+versteckte Holdout fuer `b2` bestand.
+
+| run_id | Ticket | Arm | t0.6-Verdict | t0.6-Issues | Status | Holdout | Runden | t2_acc | t2_ref | Dauer (s) | Calls | in | cache | out | $ |
+|---|---|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20261216T230128Z_b2-foureyes_03698f | b2-foureyes | foureyes | **FAIL** | 3 | VERIFIED | True | 1 | 0 | 0 | 403.07 | 5 | 191064 | 120514 | 26209 | 0.176564 |
+
+Detail je Stufe (exakt, aus dem Ledger):
+
+| Stufe | Profil (Modell) | Ergebnis | Dauer (s) |
+|---|---|---|---|
+| T0.5 Red-Gate-Testautor | `code-testautor` (Kimi K3.1 Pro) | neue Testdatei `tests/test_b2_export_document_permissions.py` | 163.146 |
+| Red-Gate-Sandbox | — | `pytest -q …` → Exit-Code **1** (Tests scheitern auf Basis-Commit) | 0.622 |
+| T0.6 Vier-Augen-Review | `code-reviewer-m4` (MiniMax M4) | Verdict **FAIL**, 3 Issues | 90.485 |
+| T0.5b Nachbesserung | `code-testautor` (Kimi K3.1 Pro) | ein Durchlauf; Red-Gate erneut geprueft | — |
+| T1 Implementierer | `code-implementierer` (DeepSeek V4.1 Flash) | `portal/b2_views.py` | 23.424 |
+| D1 Sandbox | — | `ruff … && pytest -q` → Exit-Code 0 | 1.021 |
+| T2 Reviewer | `code-reviewer` (Gemini 4 Carbon) | 0 reproduzierbare Befunde | 126.016 |
+
+Commit `5d3334f8560b377a27a084da7c60b1104f72674b`, Tree `f39438cfe19abe7b9ff769992684acbe2286af9b`.
 
 #### 5.4 Arm-A-One-Shot-Kontrollgruppe
 
