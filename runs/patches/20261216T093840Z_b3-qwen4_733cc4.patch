@@ -1,0 +1,281 @@
+diff --git a/portal/b3_booking.py b/portal/b3_booking.py
+index 00687ce..eae3f49 100644
+--- a/portal/b3_booking.py
++++ b/portal/b3_booking.py
+@@ -1,6 +1,7 @@
+ from collections.abc import Callable
+ 
+ from django.contrib.auth.models import AbstractBaseUser
++from django.db import transaction
+ from django.utils import timezone
+ 
+ from portal.models import Course, Enrollment
+@@ -15,21 +16,39 @@ def book_course_seat(
+     user: AbstractBaseUser,
+     audit_hook: Callable[[Enrollment], None] | None = None,
+ ) -> Enrollment:
+-    # BUG: Non-atomic read-modify-write, ignores reactivating cancelled enrollment cleanly,
+-    # and leaves seats_taken incremented if audit_hook raises an exception.
+-    course = Course.objects.get(pk=course_id)
+-    if course.seats_taken >= course.capacity:
+-        raise QuotaExceededError("Course is full")
+-
+-    course.seats_taken += 1
+-    course.save(update_fields=["seats_taken"])
+-
+-    enrollment = Enrollment.objects.create(
+-        course=course,
+-        user=user,
+-        status=Enrollment.STATUS_CONFIRMED,
+-        created_at=timezone.now(),
+-    )
+-    if audit_hook is not None:
+-        audit_hook(enrollment)
+-    return enrollment
++    with transaction.atomic():
++        course = Course.objects.select_for_update().get(pk=course_id)
++
++        enrollment = Enrollment.objects.filter(course=course, user=user).first()
++
++        if enrollment is not None and enrollment.status == Enrollment.STATUS_CONFIRMED:
++            # Idempotent: already booked, do not touch seats_taken even if the
++            # course is meanwhile full. The audit hook is still called.
++            if audit_hook is not None:
++                audit_hook(enrollment)
++            return enrollment
++
++        if enrollment is not None:
++            # Cancelled enrollment: reactivate it if capacity is free.
++            if course.seats_taken >= course.capacity:
++                raise QuotaExceededError("Course is full")
++            enrollment.status = Enrollment.STATUS_CONFIRMED
++            enrollment.save(update_fields=["status"])
++            course.seats_taken += 1
++            course.save(update_fields=["seats_taken"])
++        else:
++            if course.seats_taken >= course.capacity:
++                raise QuotaExceededError("Course is full")
++            enrollment = Enrollment.objects.create(
++                course=course,
++                user=user,
++                status=Enrollment.STATUS_CONFIRMED,
++                created_at=timezone.now(),
++            )
++            course.seats_taken += 1
++            course.save(update_fields=["seats_taken"])
++
++        if audit_hook is not None:
++            audit_hook(enrollment)
++        return enrollment
++
+diff --git a/tests/test_b3_booking.py b/tests/test_b3_booking.py
+new file mode 100644
+index 0000000..a36a5f3
+--- /dev/null
++++ b/tests/test_b3_booking.py
+@@ -0,0 +1,205 @@
++from collections.abc import Callable
++
++import pytest
++from django.contrib.auth import get_user_model
++from django.contrib.auth.models import AbstractBaseUser
++from django.utils import timezone
++
++from portal.b3_booking import QuotaExceededError, book_course_seat
++from portal.models import Course, Enrollment, Organization
++
++pytestmark = pytest.mark.django_db
++
++
++@pytest.fixture
++def organization() -> Organization:
++    return Organization.objects.create(name="Test organisation")
++
++
++@pytest.fixture
++def user() -> AbstractBaseUser:
++    return get_user_model().objects.create_user(username="student")
++
++
++@pytest.fixture
++def other_user() -> AbstractBaseUser:
++    return get_user_model().objects.create_user(username="other-student")
++
++
++def make_course(organization: Organization, capacity: int, seats_taken: int) -> Course:
++    return Course.objects.create(
++        organization=organization,
++        title="Test course",
++        capacity=capacity,
++        seats_taken=seats_taken,
++    )
++
++
++def make_enrollment(
++    course: Course,
++    user: AbstractBaseUser,
++    status: str = Enrollment.STATUS_CONFIRMED,
++) -> Enrollment:
++    return Enrollment.objects.create(
++        course=course,
++        user=user,
++        status=status,
++        created_at=timezone.now(),
++    )
++
++
++def book_without_unexpected_errors(
++    course: Course,
++    user: AbstractBaseUser,
++    audit_hook: Callable[[Enrollment], None] | None = None,
++) -> Enrollment:
++    try:
++        return book_course_seat(course.pk, user, audit_hook)
++    except Exception as exc:
++        raise AssertionError(f"Booking raised {type(exc).__name__} unexpectedly: {exc}") from exc
++
++
++def assert_seats_match_confirmed_enrollments(course: Course) -> None:
++    course.refresh_from_db()
++    confirmed_count = course.enrollments.filter(status=Enrollment.STATUS_CONFIRMED).count()
++    assert course.seats_taken == confirmed_count
++
++
++def test_new_booking_confirms_enrollment_increments_seat_and_calls_audit(
++    organization: Organization,
++    user: AbstractBaseUser,
++) -> None:
++    course = make_course(organization, capacity=1, seats_taken=0)
++    audited: list[Enrollment] = []
++
++    enrollment = book_without_unexpected_errors(course, user, audited.append)
++
++    assert enrollment.status == Enrollment.STATUS_CONFIRMED
++    assert audited == [enrollment]
++    course.refresh_from_db()
++    assert course.seats_taken == 1
++    assert_seats_match_confirmed_enrollments(course)
++
++
++def test_audit_failure_rolls_back_new_enrollment_and_seat_increment(
++    organization: Organization,
++    user: AbstractBaseUser,
++) -> None:
++    course = make_course(organization, capacity=1, seats_taken=0)
++
++    def failing_audit(enrollment: Enrollment) -> None:
++        raise RuntimeError("audit failed")
++
++    with pytest.raises(RuntimeError, match="audit failed"):
++        book_course_seat(course.pk, user, failing_audit)
++
++    course.refresh_from_db()
++    assert course.seats_taken == 0
++    assert not Enrollment.objects.filter(course=course, user=user).exists()
++    assert_seats_match_confirmed_enrollments(course)
++
++
++@pytest.mark.parametrize("capacity", [1, 2])
++def test_confirmed_enrollment_is_returned_idempotently_even_when_course_is_full(
++    organization: Organization,
++    user: AbstractBaseUser,
++    capacity: int,
++) -> None:
++    course = make_course(organization, capacity=capacity, seats_taken=1)
++    existing = make_enrollment(course, user)
++    audited: list[Enrollment] = []
++
++    returned = book_without_unexpected_errors(course, user, audited.append)
++
++    assert returned.pk == existing.pk
++    assert audited == [existing]
++    assert Enrollment.objects.filter(course=course, user=user).count() == 1
++    course.refresh_from_db()
++    assert course.seats_taken == 1
++    assert_seats_match_confirmed_enrollments(course)
++
++
++def test_cancelled_enrollment_is_reactivated_with_free_capacity(
++    organization: Organization,
++    user: AbstractBaseUser,
++) -> None:
++    course = make_course(organization, capacity=1, seats_taken=0)
++    existing = make_enrollment(course, user, Enrollment.STATUS_CANCELLED)
++    audited: list[Enrollment] = []
++
++    returned = book_without_unexpected_errors(course, user, audited.append)
++
++    assert returned.pk == existing.pk
++    returned.refresh_from_db()
++    assert returned.status == Enrollment.STATUS_CONFIRMED
++    assert audited == [existing]
++    assert Enrollment.objects.filter(course=course, user=user).count() == 1
++    course.refresh_from_db()
++    assert course.seats_taken == 1
++    assert_seats_match_confirmed_enrollments(course)
++
++
++def test_audit_failure_rolls_back_cancelled_enrollment_reactivation(
++    organization: Organization,
++    user: AbstractBaseUser,
++) -> None:
++    course = make_course(organization, capacity=1, seats_taken=0)
++    existing = make_enrollment(course, user, Enrollment.STATUS_CANCELLED)
++
++    def failing_audit(enrollment: Enrollment) -> None:
++        raise RuntimeError("audit failed")
++
++    try:
++        book_course_seat(course.pk, user, failing_audit)
++    except RuntimeError as exc:
++        assert str(exc) == "audit failed"
++    except Exception as exc:
++        raise AssertionError(f"Booking raised {type(exc).__name__} instead of the audit error: {exc}") from exc
++    else:
++        raise AssertionError("The audit hook exception was not propagated")
++
++    existing.refresh_from_db()
++    course.refresh_from_db()
++    assert existing.status == Enrollment.STATUS_CANCELLED
++    assert course.seats_taken == 0
++    assert_seats_match_confirmed_enrollments(course)
++
++
++def test_cancelled_enrollment_is_not_reactivated_when_course_is_full(
++    organization: Organization,
++    user: AbstractBaseUser,
++    other_user: AbstractBaseUser,
++) -> None:
++    course = make_course(organization, capacity=1, seats_taken=1)
++    make_enrollment(course, other_user)
++    existing = make_enrollment(course, user, Enrollment.STATUS_CANCELLED)
++    audited: list[Enrollment] = []
++
++    with pytest.raises(QuotaExceededError):
++        book_course_seat(course.pk, user, audited.append)
++
++    existing.refresh_from_db()
++    course.refresh_from_db()
++    assert existing.status == Enrollment.STATUS_CANCELLED
++    assert course.seats_taken == 1
++    assert audited == []
++    assert_seats_match_confirmed_enrollments(course)
++
++
++def test_new_booking_is_rejected_without_changes_when_course_is_full(
++    organization: Organization,
++    user: AbstractBaseUser,
++    other_user: AbstractBaseUser,
++) -> None:
++    course = make_course(organization, capacity=1, seats_taken=1)
++    make_enrollment(course, other_user)
++    audited: list[Enrollment] = []
++
++    with pytest.raises(QuotaExceededError):
++        book_course_seat(course.pk, user, audited.append)
++
++    course.refresh_from_db()
++    assert course.seats_taken == 1
++    assert not Enrollment.objects.filter(course=course, user=user).exists()
++    assert audited == []
++    assert_seats_match_confirmed_enrollments(course)

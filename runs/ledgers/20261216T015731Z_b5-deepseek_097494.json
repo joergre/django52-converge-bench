@@ -1,0 +1,202 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T015731Z_b5-deepseek_097494",
+  "commit_sha": "5a23ed7453d1f04623c10efd59c4388e1c147b17",
+  "findings_ledger": [
+    {
+      "disposition": "accepted",
+      "file": "portal/b5_forms.py",
+      "finding_uid": "1-F1",
+      "line": 59,
+      "repro_cmd": "python -c \"import os, sys, unittest; sys.path.insert(0, '.'); os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); import django; django.setup(); from django.core.management import call_command; call_command('migrate', verbosity=0); from django.core.exceptions import ValidationError; from portal.models import Document, Organization; from portal.b5_forms import update_document_metadata; org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='T', body='B', status='draft'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'status': 'published', 'valid_from': '2026-02-01', 'valid_until': '2026-01-31'}); doc.refresh_from_db(); assert doc.status == 'draft' and doc.valid_from is None and doc.valid_until is None\"",
+      "round": 1,
+      "sandbox_output": "al.models import Document, Organization; from portal.b5_forms import update_document_metadata; org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='T', body='B', status='draft'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'status': 'published', 'valid_from': '2026-02-01', 'valid_until': '2026-01-31'}); doc.refresh_from_db(); assert doc.status == 'draft' and doc.valid_from is None and doc.valid_until is None\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 813, in assertRaises\n    return context.handle('assertRaises', args, kwargs)\n           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 246, in handle\n    with self:\n         ^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 269, in __exit__\n    self._raiseFailure(\"{} not raised by {}\".format(exc_name,\n    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                                    self.obj_name))\n                                                    ^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 209, in _raiseFailure\n    raise self.test_case.failureException(msg)\nAssertionError: ValidationError not raised by update_document_metadata",
+      "sandbox_rc": 1,
+      "severity": "high",
+      "summary": "ISO-Datumsstrings in valid_from/valid_until umgehen die Invariante valid_from <= valid_until in _validate_updates (da isinstance(..., date) False liefert), werden aber beim anschliessenden doc.save() von Djangos DateField geparst und ohne ValidationError mit valid_from > valid_until in der Datenbank persistiert."
+    },
+    {
+      "disposition": "accepted",
+      "file": "portal/b5_forms.py",
+      "finding_uid": "1-F2",
+      "line": 61,
+      "repro_cmd": "python -c \"import os, sys, unittest; from datetime import date, datetime; sys.path.insert(0, '.'); os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); import django; django.setup(); from django.core.management import call_command; call_command('migrate', verbosity=0); from django.core.exceptions import ValidationError; from portal.models import Document, Organization; from portal.b5_forms import update_document_metadata; org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='T', body='B', status='draft', valid_until=date(2026, 1, 31)); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'valid_from': datetime(2026, 2, 1, 12, 0)}); doc.refresh_from_db(); assert doc.valid_from is None\"",
+      "round": 1,
+      "sandbox_output": "jango.setup(); from django.core.management import call_command; call_command('migrate', verbosity=0); from django.core.exceptions import ValidationError; from portal.models import Document, Organization; from portal.b5_forms import update_document_metadata; org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='T', body='B', status='draft', valid_until=date(2026, 1, 31)); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'valid_from': datetime(2026, 2, 1, 12, 0)}); doc.refresh_from_db(); assert doc.valid_from is None\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 813, in assertRaises\n    return context.handle('assertRaises', args, kwargs)\n           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 247, in handle\n    callable_obj(*args, **kwargs)\n    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\n  File \"/workspace/portal/b5_forms.py\", line 84, in update_document_metadata\n    errors = _validate_updates(doc, updates)\n  File \"/workspace/portal/b5_forms.py\", line 61, in _validate_updates\n    and valid_from > valid_until\n        ^^^^^^^^^^^^^^^^^^^^^^^^\nTypeError: '>' not supported between instances of 'datetime.datetime' and 'datetime.date'",
+      "sandbox_rc": 1,
+      "severity": "medium",
+      "summary": "Da datetime eine Subklasse von date ist, passieren datetime-Werte fuer valid_from/valid_until die isinstance(..., date)-Pruefung und werfen beim Vergleich mit einem bestehenden date-Wert einen unbehandelten TypeError statt ValidationError."
+    },
+    {
+      "disposition": "accepted",
+      "file": "portal/b5_forms.py",
+      "finding_uid": "1-F3",
+      "line": 88,
+      "repro_cmd": "python -c \"import os, sys, unittest; sys.path.insert(0, '.'); os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); import django; django.setup(); from django.core.management import call_command; call_command('migrate', verbosity=0); from django.core.exceptions import ValidationError; from portal.models import Document, Organization; from portal.b5_forms import update_document_metadata; org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='Original', body='B', status='draft'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'title': 'Abgelehnt', 'valid_from': 'kein-datum'}); update_document_metadata(doc, {'valid_from': None}); doc.refresh_from_db(); assert doc.title == 'Original'\"",
+      "round": 1,
+      "sandbox_output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    import os, sys, unittest; sys.path.insert(0, '.'); os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); import django; django.setup(); from django.core.management import call_command; call_command('migrate', verbosity=0); from django.core.exceptions import ValidationError; from portal.models import Document, Organization; from portal.b5_forms import update_document_metadata; org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='Original', body='B', status='draft'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'title': 'Abgelehnt', 'valid_from': 'kein-datum'}); update_document_metadata(doc, {'valid_from': None}); doc.refresh_from_db(); assert doc.title == 'Original'\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError",
+      "sandbox_rc": 1,
+      "severity": "medium",
+      "summary": "Ungueltige Datumsstrings passieren _validate_updates ungeprueft, sodass doc vor dem ValidationError aus doc.save() per setattr in-memory mutiert wird; ein nachfolgendes valides partielles Update auf derselben doc-Instanz persistiert dadurch zuvor verworfene Feldaenderungen in der Datenbank."
+    },
+    {
+      "disposition": "accepted",
+      "file": "portal/b5_forms.py",
+      "finding_uid": "2-F1",
+      "line": 84,
+      "repro_cmd": "python -c \"import os, unittest, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); django.setup(); from datetime import date; from django.core.exceptions import ValidationError; from django.core.management import call_command; from portal.b5_forms import update_document_metadata; from portal.models import Document, Organization; call_command('migrate', verbosity=0); org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='Titel', body='Inhalt', status='draft', valid_from='2026-06-01'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'status': 'published', 'valid_until': date(2026, 5, 1)})\"",
+      "round": 2,
+      "sandbox_output": "; from django.core.management import call_command; from portal.b5_forms import update_document_metadata; from portal.models import Document, Organization; call_command('migrate', verbosity=0); org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='Titel', body='Inhalt', status='draft', valid_from='2026-06-01'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'status': 'published', 'valid_until': date(2026, 5, 1)})\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 813, in assertRaises\n    return context.handle('assertRaises', args, kwargs)\n           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 246, in handle\n    with self:\n         ^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 269, in __exit__\n    self._raiseFailure(\"{} not raised by {}\".format(exc_name,\n    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                                    self.obj_name))\n                                                    ^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 209, in _raiseFailure\n    raise self.test_case.failureException(msg)\nAssertionError: ValidationError not raised by update_document_metadata",
+      "sandbox_rc": 1,
+      "severity": "high",
+      "summary": "Bestehende Datumsfelder auf doc (getattr(doc, field)) werden bei partiellen Updates nicht via _coerce_date normalisiert: Ist doc.valid_from z. B. nach Document.objects.create(..., valid_from='2026-06-01') im Speicher noch ein ISO-String, ueberspringt isinstance(valid_from, date) die Invariante valid_from <= valid_until und persistiert ein ungueltiges published-Dokument mit valid_from > valid_until ohne ValidationError in der DB (bei einem datetime-Wert auf doc crasht der Vergleich mit TypeError statt ValidationError)."
+    },
+    {
+      "disposition": "accepted",
+      "file": "portal/b5_forms.py",
+      "finding_uid": "2-F2",
+      "line": 60,
+      "repro_cmd": "python -c \"import os, unittest, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); django.setup(); from django.core.exceptions import ValidationError; from django.core.management import call_command; from portal.b5_forms import update_document_metadata; from portal.models import Document, Organization; call_command('migrate', verbosity=0); org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='Titel', body='Inhalt', status='draft'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'title': 'x' * 201})\"",
+      "round": 2,
+      "sandbox_output": "django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); django.setup(); from django.core.exceptions import ValidationError; from django.core.management import call_command; from portal.b5_forms import update_document_metadata; from portal.models import Document, Organization; call_command('migrate', verbosity=0); org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='Titel', body='Inhalt', status='draft'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'title': 'x' * 201})\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 813, in assertRaises\n    return context.handle('assertRaises', args, kwargs)\n           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 246, in handle\n    with self:\n         ^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 269, in __exit__\n    self._raiseFailure(\"{} not raised by {}\".format(exc_name,\n    ~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n                                                    self.obj_name))\n                                                    ^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 209, in _raiseFailure\n    raise self.test_case.failureException(msg)\nAssertionError: ValidationError not raised by update_document_metadata",
+      "sandbox_rc": 1,
+      "severity": "medium",
+      "summary": "Modell-Feldvalidatoren von Document (insbesondere Document.title mit CharField(max_length=200)) werden umgangen, da weder full_clean()/clean_fields() noch eine Laengenpruefung stattfindet: Titel mit mehr als 200 Zeichen werden ohne ValidationError in SQLite gespeichert und hinterlassen einen laut full_clean() ungueltigen DB-Zustand."
+    },
+    {
+      "disposition": "accepted",
+      "file": "portal/b5_forms.py",
+      "finding_uid": "2-F3",
+      "line": 98,
+      "repro_cmd": "python -c \"import os, unittest, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); django.setup(); from django.core.exceptions import ValidationError; from django.core.management import call_command; from portal.b5_forms import update_document_metadata; from portal.models import Document, Organization; call_command('migrate', verbosity=0); org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='Titel', body='Inhalt', status='draft'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'unknown': 'a', 1: 'b'})\"",
+      "round": 2,
+      "sandbox_output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    import os, unittest, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); django.setup(); from django.core.exceptions import ValidationError; from django.core.management import call_command; from portal.b5_forms import update_document_metadata; from portal.models import Document, Organization; call_command('migrate', verbosity=0); org = Organization.objects.create(name='Org'); doc = Document.objects.create(organization=org, title='Titel', body='Inhalt', status='draft'); unittest.TestCase().assertRaises(ValidationError, update_document_metadata, doc, {'unknown': 'a', 1: 'b'})\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 813, in assertRaises\n    return context.handle('assertRaises', args, kwargs)\n           ~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/lib/python3.14/unittest/case.py\", line 247, in handle\n    callable_obj(*args, **kwargs)\n    ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^\n  File \"/workspace/portal/b5_forms.py\", line 98, in update_document_metadata\n    unknown = sorted(set(updates) - UPDATABLE_FIELDS)\nTypeError: '<' not supported between instances of 'str' and 'int'",
+      "sandbox_rc": 1,
+      "severity": "medium",
+      "summary": "sorted(set(updates) - UPDATABLE_FIELDS) wirft bei unbekannten Payload-Keys nicht vergleichbarer Typen (z. B. str und int/None) einen TypeError statt django.core.exceptions.ValidationError."
+    }
+  ],
+  "finished_at": "2026-12-16T02:22:03+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 238.695,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b5_update_document_metadata.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b5_update_document_metadata.py",
+      "duration_s": 0.552,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "object (1)>, valid_from = None\nvalid_until = datetime.date(2026, 1, 31)\n\n    @pytest.mark.parametrize(\n        (\"valid_from\", \"valid_until\"),\n        [\n            pytest.param(None, date(2026, 1, 31), id=\"missing-valid-from\"),\n            pytest.param(date(2026, 1, 1), None, id=\"missing-valid-until\"),\n            pytest.param(None, None, id=\"missing-both-dates\"),\n        ],\n    )\n    def test_existing_published_document_requires_both_dates(\n        document: Document,\n        valid_from: date | None,\n        valid_until: date | None,\n    ) -> None:\n        document.status = Document.STATUS_PUBLISHED\n        document.valid_from = valid_from\n        document.valid_until = valid_until\n        document.save()\n    \n>       assert_rejected_without_database_changes(document, {\"title\": \"Neuer Titel\"})\n\ntests/test_b5_update_document_metadata.py:108: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ndoc = <Document: Document object (1)>, payload = {'title': 'Neuer Titel'}\n\n    def assert_rejected_without_database_changes(doc: Document, payload: DocumentUpdatePayload) -> None:\n        before = database_state(doc)\n    \n>       with pytest.raises(ValidationError):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValidationError\n\ntests/test_b5_update_document_metadata.py:35: Failed\n__ test_existing_published_document_requires_both_dates[missing-valid-until] ___\n\ndocument = <Document: Document object (1)>\nvalid_from = datetime.date(2026, 1, 1), valid_until = None\n\n    @pytest.mark.parametrize(\n        (\"valid_from\", \"valid_until\"),\n        [\n            pytest.param(None, date(2026, 1, 31), id=\"missing-valid-from\"),\n            pytest.param(date(2026, 1, 1), None, id=\"missing-valid-until\"),\n            pytest.param(None, None, id=\"missing-both-dates\"),\n        ],\n    )\n    def test_existing_published_document_requires_both_dates(\n        document: Document,\n        valid_from: date | None,\n        valid_until: date | None,\n    ) -> None:\n        document.status = Document.STATUS_PUBLISHED\n        document.valid_from = valid_from\n        document.valid_until = valid_until\n        document.save()\n    \n>       assert_rejected_without_database_changes(document, {\"title\": \"Neuer Titel\"})\n\ntests/test_b5_update_document_metadata.py:108: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ndoc = <Document: Document object (1)>, payload = {'title': 'Neuer Titel'}\n\n    def assert_rejected_without_database_changes(doc: Document, payload: DocumentUpdatePayload) -> None:\n        before = database_state(doc)\n    \n>       with pytest.raises(ValidationError):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValidationError\n\ntests/test_b5_update_document_metadata.py:35: Failed\n___ test_existing_published_document_requires_both_dates[missing-both-dates] ___\n\ndocument = <Document: Document object (1)>, valid_from = None\nvalid_until = None\n\n    @pytest.mark.parametrize(\n        (\"valid_from\", \"valid_until\"),\n        [\n            pytest.param(None, date(2026, 1, 31), id=\"missing-valid-from\"),\n            pytest.param(date(2026, 1, 1), None, id=\"missing-valid-until\"),\n            pytest.param(None, None, id=\"missing-both-dates\"),\n        ],\n    )\n    def test_existing_published_document_requires_both_dates(\n        document: Document,\n        valid_from: date | None,\n        valid_until: date | None,\n    ) -> None:\n        document.status = Document.STATUS_PUBLISHED\n        document.valid_from = valid_from\n        document.valid_until = valid_until\n        document.save()\n    \n>       assert_rejected_without_database_changes(document, {\"title\": \"Neuer Titel\"})\n\ntests/test_b5_update_document_metadata.py:108: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ndoc = <Document: Document object (1)>, payload = {'title': 'Neuer Titel'}\n\n    def assert_rejected_without_database_changes(doc: Document, payload: DocumentUpdatePayload) -> None:\n        before = database_state(doc)\n    \n>       with pytest.raises(ValidationError):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValidationError\n\ntests/test_b5_update_document_metadata.py:35: Failed\n_____ test_published_document_cannot_lose_required_date[clear-valid-from] ______\n\ndocument = <Document: Document object (1)>, payload = {'valid_from': None}\n\n    @pytest.mark.parametrize(\n        \"payload\",\n        [\n            pytest.param({\"valid_from\": None}, id=\"clear-valid-from\"),\n            pytest.param({\"valid_until\": None}, id=\"clear-valid-until\"),\n        ],\n    )\n    def test_published_document_cannot_lose_required_date(\n        document: Document,\n        payload: DocumentUpdatePayload,\n    ) -> None:\n        document.status = Document.STATUS_PUBLISHED\n        document.valid_from = date(2026, 1, 1)\n        document.valid_until = date(2026, 1, 31)\n        document.save()\n    \n>       assert_rejected_without_database_changes(document, payload)\n\ntests/test_b5_update_document_metadata.py:127: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ndoc = <Document: Document object (1)>, payload = {'valid_from': None}\n\n    def assert_rejected_without_database_changes(doc: Document, payload: DocumentUpdatePayload) -> None:\n        before = database_state(doc)\n    \n>       with pytest.raises(ValidationError):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValidationError\n\ntests/test_b5_update_document_metadata.py:35: Failed\n_____ test_published_document_cannot_lose_required_date[clear-valid-until] _____\n\ndocument = <Document: Document object (1)>, payload = {'valid_until': None}\n\n    @pytest.mark.parametrize(\n        \"payload\",\n        [\n            pytest.param({\"valid_from\": None}, id=\"clear-valid-from\"),\n            pytest.param({\"valid_until\": None}, id=\"clear-valid-until\"),\n        ],\n    )\n    def test_published_document_cannot_lose_required_date(\n        document: Document,\n        payload: DocumentUpdatePayload,\n    ) -> None:\n        document.status = Document.STATUS_PUBLISHED\n        document.valid_from = date(2026, 1, 1)\n        document.valid_until = date(2026, 1, 31)\n        document.save()\n    \n>       assert_rejected_without_database_changes(document, payload)\n\ntests/test_b5_update_document_metadata.py:127: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ndoc = <Document: Document object (1)>, payload = {'valid_until': None}\n\n    def assert_rejected_without_database_changes(doc: Document, payload: DocumentUpdatePayload) -> None:\n        before = database_state(doc)\n    \n>       with pytest.raises(ValidationError):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValidationError\n\ntests/test_b5_update_document_metadata.py:35: Failed\n_ test_partial_date_update_validates_against_existing_date[start-after-existing-end] _\n\ndocument = <Document: Document object (1)>\npayload = {'valid_from': datetime.date(2026, 2, 1)}\n\n    @pytest.mark.parametrize(\n        \"payload\",\n        [\n            pytest.param({\"valid_from\": date(2026, 2, 1)}, id=\"start-after-existing-end\"),\n            pytest.param({\"valid_until\": date(2025, 12, 31)}, id=\"end-before-existing-start\"),\n        ],\n    )\n    def test_partial_date_update_validates_against_existing_date(\n        document: Document,\n        payload: DocumentUpdatePayload,\n    ) -> None:\n        document.valid_from = date(2026, 1, 1)\n        document.valid_until = date(2026, 1, 31)\n        document.save()\n    \n>       assert_rejected_without_database_changes(document, payload)\n\ntests/test_b5_update_document_metadata.py:145: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ndoc = <Document: Document object (1)>\npayload = {'valid_from': datetime.date(2026, 2, 1)}\n\n    def assert_rejected_without_database_changes(doc: Document, payload: DocumentUpdatePayload) -> None:\n        before = database_state(doc)\n    \n>       with pytest.raises(ValidationError):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValidationError\n\ntests/test_b5_update_document_metadata.py:35: Failed\n_ test_partial_date_update_validates_against_existing_date[end-before-existing-start] _\n\ndocument = <Document: Document object (1)>\npayload = {'valid_until': datetime.date(2025, 12, 31)}\n\n    @pytest.mark.parametrize(\n        \"payload\",\n        [\n            pytest.param({\"valid_from\": date(2026, 2, 1)}, id=\"start-after-existing-end\"),\n            pytest.param({\"valid_until\": date(2025, 12, 31)}, id=\"end-before-existing-start\"),\n        ],\n    )\n    def test_partial_date_update_validates_against_existing_date(\n        document: Document,\n        payload: DocumentUpdatePayload,\n    ) -> None:\n        document.valid_from = date(2026, 1, 1)\n        document.valid_until = date(2026, 1, 31)\n        document.save()\n    \n>       assert_rejected_without_database_changes(document, payload)\n\ntests/test_b5_update_document_metadata.py:145: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\ndoc = <Document: Document object (1)>\npayload = {'valid_until': datetime.date(2025, 12, 31)}\n\n    def assert_rejected_without_database_changes(doc: Document, payload: DocumentUpdatePayload) -> None:\n        before = database_state(doc)\n    \n>       with pytest.raises(ValidationError):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE       Failed: DID NOT RAISE ValidationError\n\ntests/test_b5_update_document_metadata.py:35: Failed\n=========================== short test summary info ============================\nFAILED tests/test_b5_update_document_metadata.py::test_unknown_key_is_rejected_before_save\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[empty-title]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[whitespace-title]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[empty-body]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[whitespace-body]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[empty-status]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[unknown-status]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[wrong-case-status]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[published-without-dates]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[published-without-valid-until]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[published-without-valid-from]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[reversed-draft-date-range]\nFAILED tests/test_b5_update_document_metadata.py::test_invalid_payload_is_rejected_atomically[reversed-published-date-range]\nFAILED tests/test_b5_update_document_metadata.py::test_existing_published_document_requires_both_dates[missing-valid-from]\nFAILED tests/test_b5_update_document_metadata.py::test_existing_published_document_requires_both_dates[missing-valid-until]\nFAILED tests/test_b5_update_document_metadata.py::test_existing_published_document_requires_both_dates[missing-both-dates]\nFAILED tests/test_b5_update_document_metadata.py::test_published_document_cannot_lose_required_date[clear-valid-from]\nFAILED tests/test_b5_update_document_metadata.py::test_published_document_cannot_lose_required_date[clear-valid-until]\nFAILED tests/test_b5_update_document_metadata.py::test_partial_date_update_validates_against_existing_date[start-after-existing-end]\nFAILED tests/test_b5_update_document_metadata.py::test_partial_date_update_validates_against_existing_date[end-before-existing-start]\n20 failed in 0.17s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 3,
+      "candidate_tree_sha": "ea8733f75a59a2314fa168a2fbeaf3f9b4c433f8",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.86,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n.....................                                                    [100%]\n21 passed in 0.12s\n"
+      },
+      "impl_files": [
+        "portal/b5_forms.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T02:01:30+00:00",
+      "t1": {
+        "duration_s": 63.604,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 370.101,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    },
+    {
+      "accepted_findings_count": 3,
+      "candidate_tree_sha": "e0ea992bde7140f61ac65b8fc7f54b0ddbaa484e",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.858,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n.....................                                                    [100%]\n21 passed in 0.12s\n"
+      },
+      "impl_files": [
+        "portal/b5_forms.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 2,
+      "started_at": "2026-12-16T02:08:46+00:00",
+      "t1": {
+        "duration_s": 59.356,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 376.913,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    },
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "581a19daac344e28c145cc848f4526957915faf3",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.858,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n.....................                                                    [100%]\n21 passed in 0.12s\n"
+      },
+      "impl_files": [
+        "portal/b5_forms.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 3,
+      "started_at": "2026-12-16T02:16:04+00:00",
+      "t1": {
+        "duration_s": 53.644,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 304.168,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T015731Z_b5-deepseek_097494",
+  "spec_path": "/workspace/projects/django52-bench/specs/b5-deepseek.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T01:57:31+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b5-deepseek",
+  "tree_sha": "581a19daac344e28c145cc848f4526957915faf3",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T015731Z_b5-deepseek_097494"
+}

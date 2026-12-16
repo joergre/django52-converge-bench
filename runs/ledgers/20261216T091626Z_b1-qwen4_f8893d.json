@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T091626Z_b1-qwen4_f8893d",
+  "commit_sha": "f3a4d24cbd890d911273807d7b787b73763f66f9",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T09:23:47+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 133.813,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b1_stats.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b1_stats.py",
+      "duration_s": 0.504,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FF.                                                                      [100%]\n=================================== FAILURES ===================================\n_____ test_counts_are_distinct_and_only_confirmed_enrollments_are_counted ______\n\n    @pytest.mark.django_db\n    def test_counts_are_distinct_and_only_confirmed_enrollments_are_counted() -> None:\n        organization = Organization.objects.create(name=\"Target organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n        user_model = get_user_model()\n        users = [user_model.objects.create_user(username=f\"user-{index}\") for index in range(4)]\n        tags = [Tag.objects.create(slug=f\"tag-{index}\") for index in range(3)]\n    \n        course_with_both = Course.objects.create(organization=organization, title=\"Tags and enrollments\")\n        course_with_both.tags.add(*tags)\n        for user in users[:2]:\n            Enrollment.objects.create(\n                course=course_with_both,\n                user=user,\n                status=Enrollment.STATUS_CONFIRMED,\n                created_at=timezone.now(),\n            )\n        for user in users[2:]:\n            Enrollment.objects.create(\n                course=course_with_both,\n                user=user,\n                status=Enrollment.STATUS_CANCELLED,\n                created_at=timezone.now(),\n            )\n    \n        course_without_enrollments = Course.objects.create(organization=organization, title=\"Only tags\")\n        course_without_enrollments.tags.add(*tags[:2])\n    \n        course_without_tags = Course.objects.create(organization=organization, title=\"Only enrollments\")\n        Enrollment.objects.create(\n            course=course_without_tags,\n            user=users[0],\n            status=Enrollment.STATUS_CONFIRMED,\n            created_at=timezone.now(),\n        )\n        Enrollment.objects.create(\n            course=course_without_tags,\n            user=users[1],\n            status=Enrollment.STATUS_CANCELLED,\n            created_at=timezone.now(),\n        )\n    \n        empty_course = Course.objects.create(organization=organization, title=\"No related rows\")\n        excluded_course = Course.objects.create(organization=other_organization, title=\"Other organization course\")\n        excluded_course.tags.add(tags[0])\n        Enrollment.objects.create(\n            course=excluded_course,\n            user=users[0],\n            status=Enrollment.STATUS_CONFIRMED,\n            created_at=timezone.now(),\n        )\n    \n>       assert get_org_course_summaries(organization.id) == [\n            {\n                \"course_id\": course_with_both.id,\n                \"title\": \"Tags and enrollments\",\n                \"org_name\": \"Target organization\",\n                \"tag_count\": 3,\n                \"confirmed_enrollment_count\": 2,\n            },\n            {\n                \"course_id\": course_without_enrollments.id,\n                \"title\": \"Only tags\",\n                \"org_name\": \"Target organization\",\n                \"tag_count\": 2,\n                \"confirmed_enrollment_count\": 0,\n            },\n            {\n                \"course_id\": course_without_tags.id,\n                \"title\": \"Only enrollments\",\n                \"org_name\": \"Target organization\",\n                \"tag_count\": 0,\n                \"confirmed_enrollment_count\": 1,\n            },\n            {\n                \"course_id\": empty_course.id,\n                \"title\": \"No related rows\",\n                \"org_name\": \"Target organization\",\n                \"tag_count\": 0,\n                \"confirmed_enrollment_count\": 0,\n            },\n        ]\nE       AssertionError: assert [{'course_id'...unt': 0, ...}] == [{'course_id'...unt': 0, ...}]\nE         \nE         At index 0 diff: {'course_id': 1, 'title': 'Tags and enrollments', 'org_name': 'Target organization', 'tag_count': 12, 'confirmed_enrollment_count': 12} != {'course_id': 1, 'title': 'Tags and enrollments', 'org_name': 'Target organization', 'tag_count': 3, 'confirmed_enrollment_count': 2}\nE         Use -v to get more diff\n\ntests/test_b1_stats.py:63: AssertionError\n__________ test_query_count_does_not_grow_with_the_number_of_courses ___________\n\n    @pytest.mark.django_db\n    def test_query_count_does_not_grow_with_the_number_of_courses() -> None:\n        organization = Organization.objects.create(name=\"Query budget organization\")\n        courses = [Course.objects.create(organization=organization, title=f\"Course {index}\") for index in range(4)]\n    \n        with CaptureQueriesContext(connection) as queries:\n            summaries = get_org_course_summaries(organization.id)\n    \n        assert [summary[\"course_id\"] for summary in summaries] == [course.id for course in courses]\n>       assert len(queries) <= 2, f\"Expected at most 2 SQL queries, got {len(queries)}\"\nE       AssertionError: Expected at most 2 SQL queries, got 5\nE       assert 5 <= 2\nE        +  where 5 = len(<django.test.utils.CaptureQueriesContext object at 0x7b507bc05a90>)\n\ntests/test_b1_stats.py:104: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b1_stats.py::test_counts_are_distinct_and_only_confirmed_enrollments_are_counted\nFAILED tests/test_b1_stats.py::test_query_count_does_not_grow_with_the_number_of_courses\n2 failed, 1 passed in 0.11s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "13bb026ba639b585fe783d63d1019d5615eabcdc",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.831,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....                                                                     [100%]\n4 passed in 0.09s\n"
+      },
+      "impl_files": [
+        "portal/b1_stats.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T09:18:41+00:00",
+      "t1": {
+        "duration_s": 146.797,
+        "profile": "code-implementierer-qwen4",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 158.936,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T091626Z_b1-qwen4_f8893d",
+  "spec_path": "/workspace/projects/django52-bench/specs/b1-qwen4.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T09:16:26+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b1-qwen4",
+  "tree_sha": "13bb026ba639b585fe783d63d1019d5615eabcdc",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T091626Z_b1-qwen4_f8893d"
+}

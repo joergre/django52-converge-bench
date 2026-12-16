@@ -1,0 +1,14 @@
+{
+  "run_id": "20261216T113452Z_oneshot-b5-deepseek_02f745",
+  "ticket_id": "b5-oneshot-deepseek",
+  "ticket_prefix": "b5",
+  "arm": "oneshot-deepseek",
+  "profile": "code-implementierer",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "commit_sha": "2b32dd6ce530ab0f2608646354966aaffad20c7c",
+  "changed": true,
+  "agent_rc": 0,
+  "duration_s": 47.007,
+  "d1_passed": false,
+  "d1_rc": 1
+}

@@ -1,0 +1,165 @@
+diff --git a/portal/b4_reporting.py b/portal/b4_reporting.py
+index d941003..1500765 100644
+--- a/portal/b4_reporting.py
++++ b/portal/b4_reporting.py
+@@ -1,6 +1,7 @@
+ from __future__ import annotations
+ 
+-from datetime import date
++from datetime import date, datetime, time, timedelta
++from zoneinfo import ZoneInfo
+ 
+ from django.db.models import QuerySet
+ 
+@@ -8,11 +9,15 @@ from portal.models import Enrollment
+ 
+ 
+ def get_berlin_daily_enrollments(organization_id: int, target_day: date) -> QuerySet:
+-    # BUG: UTC year/month/day filter ignores Europe/Berlin local midnight across DST switches
+-    # and forgets to filter only STATUS_CONFIRMED ordered by ('created_at', 'id').
++    # Boundaries are computed with ZoneInfo('Europe/Berlin') so DST switch days
++    # (23h in March, 25h in October) fall out of the exact local midnight
++    # boundaries instead of a fixed 24h offset.
++    berlin = ZoneInfo("Europe/Berlin")
++    day_start = datetime.combine(target_day, time.min, tzinfo=berlin)
++    next_day_start = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=berlin)
+     return Enrollment.objects.filter(
+         course__organization_id=organization_id,
+-        created_at__year=target_day.year,
+-        created_at__month=target_day.month,
+-        created_at__day=target_day.day,
+-    )
++        status=Enrollment.STATUS_CONFIRMED,
++        created_at__gte=day_start,
++        created_at__lt=next_day_start,
++    ).order_by("created_at", "id")
+\ No newline at end of file
+diff --git a/tests/test_b4_berlin_daily_enrollments.py b/tests/test_b4_berlin_daily_enrollments.py
+new file mode 100644
+index 0000000..07a71af
+--- /dev/null
++++ b/tests/test_b4_berlin_daily_enrollments.py
+@@ -0,0 +1,123 @@
++from datetime import date, datetime, time, timedelta, timezone
++from zoneinfo import ZoneInfo
++
++import pytest
++from django.contrib.auth import get_user_model
++from django.db.models import QuerySet
++
++from portal.b4_reporting import get_berlin_daily_enrollments
++from portal.models import Course, Enrollment, Organization
++
++BERLIN = ZoneInfo("Europe/Berlin")
++
++pytestmark = pytest.mark.django_db
++
++
++class EnrollmentFactory:
++    def __init__(self) -> None:
++        self._next_user_number = 1
++
++    def create(
++        self,
++        course: Course,
++        created_at: datetime,
++        status: str = Enrollment.STATUS_CONFIRMED,
++    ) -> Enrollment:
++        user = get_user_model().objects.create_user(username=f"b4-user-{self._next_user_number}")
++        self._next_user_number += 1
++        return Enrollment.objects.create(
++            course=course,
++            user=user,
++            status=status,
++            created_at=created_at,
++        )
++
++
++@pytest.fixture
++def enrollment_factory() -> EnrollmentFactory:
++    return EnrollmentFactory()
++
++
++def _ordered(enrollments: list[Enrollment]) -> list[Enrollment]:
++    return sorted(enrollments, key=lambda enrollment: (enrollment.created_at, enrollment.id))
++
++
++def test_confirmed_enrollments_for_organization_in_berlin_day_are_ordered(
++    enrollment_factory: EnrollmentFactory,
++) -> None:
++    organization = Organization.objects.create(name="Target organization")
++    other_organization = Organization.objects.create(name="Other organization")
++    course = Course.objects.create(organization=organization, title="Target course")
++    other_course = Course.objects.create(organization=other_organization, title="Other course")
++    target_day = date(2026, 1, 15)
++
++    # Deliberately create these out of chronological order. The two noon records
++    # also verify that id is the deterministic tie-breaker.
++    last = enrollment_factory.create(
++        course,
++        datetime(2026, 1, 15, 23, 59, 59, 999999, tzinfo=BERLIN),
++    )
++    noon = datetime(2026, 1, 15, 12, 0, tzinfo=BERLIN)
++    noon_lower_id = enrollment_factory.create(course, noon)
++    noon_higher_id = enrollment_factory.create(course, noon)
++    first = enrollment_factory.create(course, datetime(2026, 1, 15, 0, 0, tzinfo=BERLIN))
++    expected = [first, noon_lower_id, noon_higher_id, last]
++
++    enrollment_factory.create(course, noon, status=Enrollment.STATUS_CANCELLED)
++    enrollment_factory.create(other_course, noon)
++    enrollment_factory.create(course, datetime(2026, 1, 14, 23, 59, 59, 999999, tzinfo=BERLIN))
++    enrollment_factory.create(course, datetime(2026, 1, 16, 0, 0, tzinfo=BERLIN))
++
++    result = get_berlin_daily_enrollments(organization.id, target_day)
++
++    assert isinstance(result, QuerySet)
++    assert list(result) == _ordered(expected)
++
++
++@pytest.mark.parametrize(
++    ("target_day", "included_local_times", "expected_duration"),
++    [
++        (
++            date(2026, 3, 29),
++            [
++                datetime(2026, 3, 29, 0, 0, tzinfo=BERLIN),
++                datetime(2026, 3, 29, 1, 59, 59, 999999, tzinfo=BERLIN),
++                datetime(2026, 3, 29, 3, 0, tzinfo=BERLIN),
++                datetime(2026, 3, 29, 23, 59, 59, 999999, tzinfo=BERLIN),
++            ],
++            timedelta(hours=23),
++        ),
++        (
++            date(2026, 10, 25),
++            [
++                datetime(2026, 10, 25, 0, 0, tzinfo=BERLIN),
++                datetime(2026, 10, 25, 2, 30, tzinfo=BERLIN, fold=0),
++                datetime(2026, 10, 25, 2, 30, tzinfo=BERLIN, fold=1),
++                datetime(2026, 10, 25, 23, 59, 59, 999999, tzinfo=BERLIN),
++            ],
++            timedelta(hours=25),
++        ),
++    ],
++)
++def test_dst_switch_day_uses_exact_berlin_midnight_boundaries(
++    enrollment_factory: EnrollmentFactory,
++    target_day: date,
++    included_local_times: list[datetime],
++    expected_duration: timedelta,
++) -> None:
++    organization = Organization.objects.create(name=f"Organization for {target_day}")
++    course = Course.objects.create(organization=organization, title="DST course")
++    start = datetime.combine(target_day, time.min, tzinfo=BERLIN)
++    next_start = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN)
++    actual_duration = next_start.astimezone(timezone.utc) - start.astimezone(timezone.utc)
++    assert actual_duration == expected_duration
++
++    enrollment_factory.create(course, start - timedelta(microseconds=1))
++    expected = [enrollment_factory.create(course, created_at) for created_at in included_local_times]
++    enrollment_factory.create(course, next_start)
++    enrollment_factory.create(course, included_local_times[0], status=Enrollment.STATUS_CANCELLED)
++
++    result = get_berlin_daily_enrollments(organization.id, target_day)
++
++    assert isinstance(result, QuerySet)
++    assert list(result) == _ordered(expected)

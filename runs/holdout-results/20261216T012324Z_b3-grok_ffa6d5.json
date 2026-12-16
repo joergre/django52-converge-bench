@@ -1,0 +1,12 @@
+{
+  "run_id": "20261216T012324Z_b3-grok_ffa6d5",
+  "ticket_id": "b3-grok",
+  "status": "VERIFIED",
+  "tree_sha": "b0ccb2b86e6c4fc7d7bf9a21e13355e327981050",
+  "ticket_prefix": "b3",
+  "ref": "3fa8e889c297119450f6bb18fbed2beed2adae88",
+  "holdout_passed": true,
+  "returncode": 0,
+  "stdout": ".                                                                        [100%]\n1 passed in 0.07s\n",
+  "stderr": ""
+}

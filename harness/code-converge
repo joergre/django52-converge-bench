@@ -1,0 +1,708 @@
+#!/usr/bin/env python3
+"""
+code-converge: Deterministic falsification runner for software engineering tasks.
+Architecture:
+  T0       Frozen SPEC.json (SHA-256 bound)
+  Red-Gate Test author writes regression test -> MUST fail (pytest rc == 1) on base_commit
+  T1       Implementer edits allowed paths in isolated git worktree (tests & spec locked)
+  D1       Deterministic check in netless Z2 codebox (ruff / mypy / migrations / pytest)
+  T2       Cross-family reviewer; every finding requires a sandbox-verified repro_cmd
+  Receipt  Root-owned Git tree receipt bound to (tree_sha, base_commit, spec_sha256)
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import fnmatch
+import hashlib
+import json
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from typing import Any
+
+SANDBOX_BIN = "/usr/local/bin/z2-sandbox-run"
+RECEIPT_BIN = "/usr/local/bin/code-receipt-write"
+RECEIPT_DIR = pathlib.Path("/var/lib/code-converge/receipts")
+
+REQUIRED_SPEC_KEYS = {
+    "ticket_id",
+    "repo_dir",
+    "worktrees_root",
+    "base_commit",
+    "venv_name",
+    "paths",
+    "commands",
+    "problem_statement",
+    "acceptance_criteria",
+}
+
+
+class GateError(RuntimeError):
+    """Raised when a deterministic gate rejects the run."""
+
+
+def utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: pathlib.Path) -> str:
+    return sha256_bytes(path.read_bytes())
+
+
+def run_cmd(
+    cmd: list[str],
+    *,
+    cwd: pathlib.Path | None = None,
+    input_text: str | None = None,
+    timeout: int = 600,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        cwd=str(cwd) if cwd else None,
+        input=input_text,
+        text=True,
+        capture_output=True,
+        timeout=timeout,
+    )
+
+
+def run_sandbox(worktree: pathlib.Path, venv_name: str, shell_cmd: str, timeout: int = 210) -> dict[str, Any]:
+    t0 = time.monotonic()
+    proc = run_cmd(
+        ["sudo", "-n", SANDBOX_BIN, str(worktree), venv_name, shell_cmd],
+        timeout=timeout,
+    )
+    elapsed = round(time.monotonic() - t0, 3)
+    return {
+        "cmd": shell_cmd,
+        "returncode": proc.returncode,
+        "duration_s": elapsed,
+        "stdout": proc.stdout[-12000:],
+        "stderr": proc.stderr[-12000:],
+    }
+
+
+def git_out(repo: pathlib.Path, *args: str) -> str:
+    proc = run_cmd(["git", "-C", str(repo), *args])
+    if proc.returncode != 0:
+        raise GateError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def list_changed_and_untracked(worktree: pathlib.Path, base_commit: str) -> list[str]:
+    tracked = git_out(worktree, "diff", "--name-only", base_commit).splitlines()
+    untracked = git_out(worktree, "ls-files", "--others", "--exclude-standard").splitlines()
+    files = sorted({f.strip() for f in (tracked + untracked) if f.strip()})
+    return files
+
+
+def matches_any(rel_path: str, patterns: list[str]) -> bool:
+    for pat in patterns:
+        if fnmatch.fnmatch(rel_path, pat):
+            return True
+        if "**/" in pat and fnmatch.fnmatch(rel_path, pat.replace("**/", "")):
+            return True
+    return False
+
+
+def validate_spec(spec_path: pathlib.Path) -> tuple[dict[str, Any], str]:
+    raw = spec_path.read_bytes()
+    spec_hash = sha256_bytes(raw)
+    spec = json.loads(raw.decode("utf-8"))
+    missing = REQUIRED_SPEC_KEYS - set(spec.keys())
+    if missing:
+        raise GateError(f"SPEC.json missing required keys: {sorted(missing)}")
+
+    paths = spec["paths"]
+    for k in ("new_test_glob", "allowed_impl_globs", "forbidden_globs"):
+        if k not in paths:
+            raise GateError(f"SPEC.json paths.{k} missing")
+
+    cmds = spec["commands"]
+    for k in ("red_gate_cmd", "d1_cmd"):
+        if k not in cmds:
+            raise GateError(f"SPEC.json commands.{k} missing")
+
+    return spec, spec_hash
+
+
+def invoke_agent(
+    spec: dict[str, Any],
+    role_key: str,
+    prompt: str,
+    worktree: pathlib.Path,
+    timeout: int = 900,
+) -> dict[str, Any]:
+    profiles = spec.get("profiles", {})
+    default_map = {"testautor": "entwickler", "implementierer": "entwickler", "reviewer": "kritiker"}
+    profile = profiles.get(role_key, default_map[role_key])
+
+    tpl = spec.get("hermes_cmd")
+    if not tpl:
+        env_tpl = os.environ.get("HERMES_CMD_TEMPLATE", "hermes --profile {profile} -p {prompt}")
+        tpl = shlex.split(env_tpl)
+
+    cmd = [part.replace("{profile}", profile).replace("{prompt}", prompt) for part in tpl]
+    t0 = time.monotonic()
+    proc = run_cmd(cmd, cwd=worktree, timeout=timeout)
+    elapsed = round(time.monotonic() - t0, 3)
+    return {
+        "role": role_key,
+        "profile": profile,
+        "returncode": proc.returncode,
+        "duration_s": elapsed,
+        "stdout": proc.stdout,
+        "stderr": proc.stderr[-8000:],
+    }
+
+
+def extract_json_object(text: str) -> dict[str, Any]:
+    fenced = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=re.DOTALL)
+    candidates = fenced if fenced else []
+    first_brace = text.find("{")
+    last_brace = text.rfind("}")
+    if first_brace != -1 and last_brace > first_brace:
+        candidates.append(text[first_brace : last_brace + 1])
+
+    for cand in reversed(candidates):
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            continue
+    raise GateError("Reviewer output did not contain a valid JSON object.")
+
+
+def enforce_test_author_locks(worktree: pathlib.Path, base_commit: str, new_test_glob: str) -> list[str]:
+    changed = list_changed_and_untracked(worktree, base_commit)
+    if not changed:
+        raise GateError("Red-Gate: Test author produced no new test files.")
+    illegal = [f for f in changed if not matches_any(f, [new_test_glob])]
+    if illegal:
+        raise GateError(f"Red-Gate path violation! Files outside '{new_test_glob}': {illegal}")
+    for f in changed:
+        full = worktree / f
+        if not full.exists():
+            raise GateError(f"Red-Gate: Expected new test file does not exist: {f}")
+    return changed
+
+
+def enforce_impl_locks(
+    worktree: pathlib.Path,
+    base_commit: str,
+    frozen_tests: dict[str, str],
+    allowed_globs: list[str],
+    forbidden_globs: list[str],
+) -> list[str]:
+    # 1. Verify frozen Red-Gate tests are byte-identical
+    for rel_test, expected_sha in frozen_tests.items():
+        p = worktree / rel_test
+        if not p.exists() or sha256_file(p) != expected_sha:
+            raise GateError(f"T1 tampered with frozen Red-Gate test: {rel_test}")
+
+    # 2. Check all touched files against allowed / forbidden globs
+    changed = list_changed_and_untracked(worktree, base_commit)
+    impl_files = [f for f in changed if f not in frozen_tests]
+    if not impl_files:
+        raise GateError("T1 produced no implementation changes.")
+
+    for f in impl_files:
+        if matches_any(f, forbidden_globs):
+            raise GateError(f"T1 path violation (forbidden_globs): {f}")
+        if not matches_any(f, allowed_globs):
+            raise GateError(f"T1 path violation (not in allowed_impl_globs): {f}")
+    return impl_files
+
+
+def persist_root_record(kind: str, key: str, payload: dict[str, Any]) -> str:
+    proc = run_cmd(
+        ["sudo", "-n", RECEIPT_BIN, kind, key],
+        input_text=json.dumps(payload, ensure_ascii=False),
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        raise GateError(f"Failed to write {kind} via {RECEIPT_BIN}: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def compute_committed_tree(worktree: pathlib.Path) -> str:
+    # Temporary git index MUST live outside worktree so git add -A never indexes it
+    import tempfile
+    fd, tmp_name = tempfile.mkstemp(prefix="converge_git_idx_", dir="/tmp")
+    os.close(fd)
+    os.unlink(tmp_name)
+    tmp_idx = pathlib.Path(tmp_name)
+    env = os.environ.copy()
+    env["GIT_INDEX_FILE"] = str(tmp_idx)
+    try:
+        subprocess.run(
+            ["git", "-C", str(worktree), "read-tree", "HEAD"],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        subprocess.run(
+            ["git", "-C", str(worktree), "add", "-A"],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        p_tree = subprocess.run(
+            ["git", "-C", str(worktree), "write-tree"],
+            env=env,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return p_tree.stdout.strip()
+    finally:
+        if tmp_idx.exists():
+            tmp_idx.unlink()
+
+
+def build_red_gate_prompt(spec: dict[str, Any], worktree: pathlib.Path) -> str:
+    criteria = "\n".join(f"- {c}" for c in spec["acceptance_criteria"])
+    return (
+        f"Du bist T0.5 (Testautor) im Worktree {worktree}.\n"
+        f"Ticket: {spec['ticket_id']}\n"
+        f"Problem: {spec['problem_statement']}\n"
+        f"Akzeptanzkriterien:\n{criteria}\n\n"
+        f"HARTE REGELN:\n"
+        f"1. Erzeuge AUSSCHLIESSLICH neue Testdateien passend auf '{spec['paths']['new_test_glob']}'.\n"
+        f"2. Aendere KEINEN Produktivcode und KEINE bestehenden Tests.\n"
+        f"3. Der Test muss das geforderte Verhalten pruefen und auf dem aktuellen Stand deterministisch "
+        f"mit einem Assertion-Fehler (pytest Exit-Code 1) fehlschlagen.\n"
+        f"4. Fuehre selbst KEINE System-/Sudo-Befehle aus; der Runner prueft in der Sandbox.\n"
+    )
+
+
+def build_t1_prompt(
+    spec: dict[str, Any],
+    worktree: pathlib.Path,
+    frozen_tests: list[str],
+    feedback: str,
+) -> str:
+    criteria = "\n".join(f"- {c}" for c in spec["acceptance_criteria"])
+    non_goals = "\n".join(f"- {n}" for n in spec.get("non_goals", [])) or "- (keine)"
+    fb_block = f"\nBEFUNDE AUS VORRUNDE (zwingend beheben):\n{feedback}\n" if feedback else ""
+    return (
+        f"Du bist T1 (Implementierer) im isolierten Worktree {worktree}.\n"
+        f"Ticket: {spec['ticket_id']}\n"
+        f"Problem: {spec['problem_statement']}\n"
+        f"Akzeptanzkriterien:\n{criteria}\n"
+        f"Nicht-Ziele:\n{non_goals}\n"
+        f"Eingefrorene Regressionstests (READ-ONLY): {frozen_tests}\n"
+        f"Erlaubte Edit-Pfade: {spec['paths']['allowed_impl_globs']}\n"
+        f"Gesperrte Pfade: {spec['paths']['forbidden_globs']}\n"
+        f"{fb_block}\n"
+        f"HARTE REGELN:\n"
+        f"1. Aendere ausschliesslich Dateien in den erlaubten Edit-Pfaden.\n"
+        f"2. Rühre weder SPEC.json noch irgendeine Testdatei an.\n"
+        f"3. Erfinde keine Anforderungen ausserhalb der Spezifikation.\n"
+    )
+
+
+def build_t2_prompt(
+    spec: dict[str, Any],
+    diff_text: str,
+    frozen_tests: list[str],
+) -> str:
+    criteria = "\n".join(f"- {c}" for c in spec["acceptance_criteria"])
+    return (
+        f"Du bist T2 (familienfremder Code-Reviewer / Falsifikator).\n"
+        f"Ticket: {spec['ticket_id']}\n"
+        f"Problem: {spec['problem_statement']}\n"
+        f"Akzeptanzkriterien:\n{criteria}\n"
+        f"Neue Regressionstests: {frozen_tests}\n\n"
+        f"GIT DIFF GEGEN BASE ({spec['base_commit']}):\n"
+        f"```diff\n{diff_text[:45000]}\n```\n\n"
+        f"AUFGABE:\n"
+        f"Versuche den Diff gegen Spezifikation, Randfaelle, Sicherheit und Invarianten zu widerlegen.\n"
+        f"WICHTIG (SCOPE): Melde AUSSCHLIESSLICH Fehler in den erlaubten Edit-Pfaden {spec['paths']['allowed_impl_globs']}; eingefrorene Tests ({spec['paths']['forbidden_globs']}) duerfen von T1 NICHT editiert werden und sind tabu!\n"
+        f"JEDER Befund MUSS ein ausfuehrbares Einzeiler-Reproduktionskommando `repro_cmd` enthalten "
+        f"(z. B. `python -c \"...\"` oder `pytest ...`), das in der netzlosen Sandbox mit Exit-Code != 0 "
+        f"fehlschlaegt, wenn der Fehler wirklich existiert. Befunde ohne fehlschlagendes `repro_cmd` "
+        f"werden vom Runner automatisch als `refuted_by_sandbox` verworfen.\n\n"
+        f"ANTWORTE AUSSCHLIESSLICH MIT GENAU DIESEM JSON-SCHEMA:\n"
+        f"```json\n"
+        f'{{\n'
+        f'  "verdict": "PASS" | "FAIL",\n'
+        f'  "findings": [\n'
+        f'    {{\n'
+        f'      "id": "F1",\n'
+        f'      "file": "relativer/pfad.py",\n'
+        f'      "line": 42,\n'
+        f'      "severity": "high" | "medium",\n'
+        f'      "summary": "Knappe Fehlerbeschreibung",\n'
+        f'      "repro_cmd": "python -c \\"...\\""\n'
+        f'    }}\n'
+        f'  ]\n'
+        f'}}\n'
+        f"```\n"
+    )
+
+
+
+def run_t06_test_review(worktree: pathlib.Path, spec: dict, new_tests: list[str], run_id: str) -> dict:
+    """T0.6: Familienfremdes Vier-Augen-Review der neuen TDD-Tests VOR dem Einfrieren."""
+    tr_profile = (spec.get("profiles") or {}).get("test_reviewer")
+    if not tr_profile:
+        return {"enabled": False}
+    diffs = []
+    for tf in new_tests:
+        p = worktree / tf
+        if p.exists():
+            diffs.append(f"### {tf}\n```python\n{p.read_text(encoding='utf-8', errors='replace')}\n```")
+    criteria = "\n".join(f"- {c}" for c in spec.get("acceptance_criteria", []))
+    non_goals = "\n".join(f"- {n}" for n in spec.get("non_goals", []))
+    prompt = (
+        f"Du bist T0.6 (familienfremder Test-Reviewer fuer TDD-Qualitaet, READ-ONLY).\n"
+        f"Ticket: {spec['ticket_id']}\nProblem: {spec['problem_statement']}\n"
+        f"Akzeptanzkriterien:\n{criteria}\nNicht-Ziele:\n{non_goals}\n\n"
+        f"NEUE TESTDATEIEN VON T0.5:\n" + "\n\n".join(diffs) + "\n\n"
+        "PRUEFE STRENG:\n"
+        "1. Deckt die Testsuite alle Akzeptanzkriterien mit echten Assertions (inkl. Negativ-/Grenzfaellen) ab?\n"
+        "2. Erzwingt irgendein Test Verhalten, das NICHT in der Spezifikation steht (Over-Testing / Spec-Widerspruch) "
+        "und korrekte Implementierungen von T1 faelschlich blockieren wuerde?\n"
+        "3. Ruehre KEINE Datei auf der Platte an (READ-ONLY)!\n"
+        "Antworte AUSSCHLIESSLICH mit JSON:\n"
+        '{"verdict": "PASS" | "FAIL", "issues": ["konkreter Mangel 1 fuer T0.5", "..."]}'
+    )
+    t06_spec = {**spec, "profiles": {**spec["profiles"], "reviewer": tr_profile}}
+    agent_res = invoke_agent(t06_spec, "reviewer", prompt, worktree, timeout=360)
+    try:
+        parsed = extract_json_object(agent_res["stdout"])
+    except Exception:
+        parsed = {"verdict": "PASS", "issues": [], "parse_warning": True}
+    verdict = str(parsed.get("verdict", "PASS")).upper()
+    issues = [str(x) for x in (parsed.get("issues") or []) if str(x).strip()]
+    return {
+        "enabled": True,
+        "profile": tr_profile,
+        "verdict": verdict,
+        "issues": issues,
+        "duration_s": agent_res.get("duration_s"),
+    }
+
+def cmd_run(args: argparse.Namespace) -> int:
+    spec_path = pathlib.Path(args.spec).resolve()
+    spec, spec_sha = validate_spec(spec_path)
+
+    repo_dir = pathlib.Path(spec["repo_dir"]).resolve()
+    wt_root = pathlib.Path(spec["worktrees_root"]).resolve()
+    wt_root.mkdir(parents=True, exist_ok=True)
+
+    base_commit = git_out(repo_dir, "rev-parse", "--verify", f"{spec['base_commit']}^{{commit}}")
+    run_id = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}_{spec['ticket_id']}_{uuid.uuid4().hex[:6]}"
+    worktree = wt_root / run_id
+    branch_name = f"converge/{run_id}"
+    max_rounds = int(spec.get("max_rounds", 3))
+    venv_name = spec["venv_name"]
+
+    ledger: dict[str, Any] = {
+        "run_id": run_id,
+        "ticket_id": spec["ticket_id"],
+        "started_at": utc_now(),
+        "spec_path": str(spec_path),
+        "spec_sha256": spec_sha,
+        "base_commit": base_commit,
+        "worktree": str(worktree),
+        "branch": branch_name,
+        "status": "RUNNING",
+        "red_gate": None,
+        "rounds": [],
+        "findings_ledger": [],
+    }
+
+    git_out(repo_dir, "worktree", "add", "-b", branch_name, str(worktree), base_commit)
+    print(f"[code-converge] Run {run_id} gestartet in {worktree}")
+
+    try:
+        # ---------------- STAGE 1: RED-GATE ----------------
+        if args.skip_test_author:
+            new_tests = enforce_test_author_locks(worktree, base_commit, spec["paths"]["new_test_glob"])
+            agent_t05 = {"skipped": True}
+        else:
+            print("[code-converge] T0.5: Starte Testautor fuer Red-Gate ...")
+            agent_t05 = invoke_agent(spec, "testautor", build_red_gate_prompt(spec, worktree), worktree)
+            new_tests = enforce_test_author_locks(worktree, base_commit, spec["paths"]["new_test_glob"])
+
+        quoted_tests = " ".join(shlex.quote(t) for t in new_tests)
+        _q_tests = " ".join(shlex.quote(x) for x in new_tests)
+        run_sandbox(worktree, venv_name, f"ruff check --fix {_q_tests} || true", timeout=60)
+        red_cmd = spec["commands"]["red_gate_cmd"].replace("{new_test_files}", quoted_tests)
+        red_res = run_sandbox(worktree, venv_name, red_cmd)
+
+        ledger["red_gate"] = {
+            "agent": {k: v for k, v in agent_t05.items() if k != "stdout"},
+            "new_test_files": new_tests,
+            "sandbox": red_res,
+        }
+
+        if red_res["returncode"] != 1:
+            raise GateError(
+                f"Red-Gate FAILED: Expected pytest exit code 1 (assertion failure on base_commit), "
+                f"got {red_res['returncode']}.\nSTDOUT:\n{red_res['stdout']}\nSTDERR:\n{red_res['stderr']}"
+            )
+
+        frozen_tests = {rel: sha256_file(worktree / rel) for rel in new_tests}
+        t06_res = run_t06_test_review(worktree, spec, new_tests, run_id)
+        ledger["t06_test_review"] = t06_res
+        if t06_res.get("enabled"):
+            print(f"[code-converge] T0.6 Test-Review ({t06_res['profile']}): verdict={t06_res['verdict']} ({len(t06_res['issues'])} Hinweise)", flush=True)
+            if t06_res["verdict"] == "FAIL" and t06_res["issues"]:
+                fix_notes = "\n".join(f"- {it}" for it in t06_res["issues"])
+                fix_prompt = build_red_gate_prompt(spec, worktree) + "\n\nT0.6 TEST-REVIEW HAT MAENGEL GEFUNDEN (bitte gezielt in den bestehenden Testdateien " + str(new_tests) + " korrigieren, keine neuen Pfade ausserhalb anlegen):\n" + fix_notes
+                print("[code-converge] T0.5b: Testautor bessert Tests nach T0.6-Review einmalig nach ...", flush=True)
+                invoke_agent(spec, "testautor", fix_prompt, worktree, timeout=600)
+                new_tests = enforce_test_author_locks(worktree, base_commit, spec["paths"]["new_test_glob"])
+                _q_t2 = " ".join(shlex.quote(x) for x in new_tests)
+                run_sandbox(worktree, venv_name, f"ruff check --fix {_q_t2} || true", timeout=60)
+                rg_res = run_sandbox(worktree, venv_name, spec["commands"]["red_gate_cmd"].format(new_test_files=_q_t2), timeout=180)
+                if rg_res["returncode"] == 0:
+                    raise RuntimeError("Red-Gate nach T0.5b-Nachbesserung unerwartet GRUEN (rc=0)!")
+                frozen_tests = {rel: sha256_file(worktree / rel) for rel in new_tests}
+        print(f"[code-converge] Red-Gate BESTANDEN (rc=1). Eingefrorene Tests: {list(frozen_tests.keys())}")
+
+        # ---------------- STAGE 2..N: T1 -> D1 -> T2 ----------------
+        feedback_for_t1 = ""
+        verified_tree_sha: str | None = None
+
+        for round_no in range(1, max_rounds + 1):
+            print(f"[code-converge] === Runde {round_no}/{max_rounds}: T1 (Implementierer) ===")
+            r_entry: dict[str, Any] = {"round": round_no, "started_at": utc_now()}
+            ledger["rounds"].append(r_entry)
+
+            if not (args.skip_t1_first_round and round_no == 1):
+                t1_res = invoke_agent(
+                    spec,
+                    "implementierer",
+                    build_t1_prompt(spec, worktree, list(frozen_tests.keys()), feedback_for_t1),
+                    worktree,
+                )
+                r_entry["t1"] = {k: v for k, v in t1_res.items() if k != "stdout"}
+
+            impl_files = enforce_impl_locks(
+                worktree,
+                base_commit,
+                frozen_tests,
+                spec["paths"]["allowed_impl_globs"],
+                spec["paths"]["forbidden_globs"],
+            )
+            r_entry["impl_files"] = impl_files
+
+            print(f"[code-converge] Runde {round_no}: D1 (Sandbox Lint/Types/Migrations/Tests) ...")
+            d1_res = run_sandbox(worktree, venv_name, spec["commands"]["d1_cmd"])
+            r_entry["d1"] = d1_res
+
+            if d1_res["returncode"] != 0:
+                feedback_for_t1 = (
+                    f"D1 (deterministische Sandbox-Pruefung) schlug fehl (rc={d1_res['returncode']}):\n"
+                    f"CMD: {d1_res['cmd']}\nSTDOUT:\n{d1_res['stdout'][-4000:]}\nSTDERR:\n{d1_res['stderr'][-4000:]}"
+                )
+                print(f"[code-converge] Runde {round_no}: D1 ROT (rc={d1_res['returncode']}). Zurueck an T1.")
+                continue
+
+            print(f"[code-converge] Runde {round_no}: D1 GRUEN. Starte T2 (Reviewer) ...")
+            tree_sha = compute_committed_tree(worktree)
+            r_entry["candidate_tree_sha"] = tree_sha
+
+            diff_text = git_out(worktree, "diff", base_commit, "--", *impl_files)
+            t2_raw = invoke_agent(
+                spec,
+                "reviewer",
+                build_t2_prompt(spec, diff_text, list(frozen_tests.keys())),
+                worktree,
+            )
+            r_entry["t2_meta"] = {k: v for k, v in t2_raw.items() if k != "stdout"}
+            review_obj = extract_json_object(t2_raw["stdout"])
+            findings = review_obj.get("findings") or []
+
+            accepted_findings: list[dict[str, Any]] = []
+            for idx, f_item in enumerate(findings, start=1):
+                fid = f"{round_no}-{f_item.get('id', f'F{idx}')}"
+                repro_cmd = (f_item.get("repro_cmd") or "").strip()
+                f_path = str(f_item.get("file") or "").strip().lstrip("./")
+                allowed_globs = (spec.get("paths") or {}).get("allowed_impl_globs") or []
+                forbidden_globs = (spec.get("paths") or {}).get("forbidden_globs") or []
+                if f_path and (
+                    matches_any(f_path, forbidden_globs)
+                    or (allowed_globs and not matches_any(f_path, allowed_globs))
+                ):
+                    disposition = "out_of_scope_path"
+                    repro_res = {"returncode": 0, "stdout": "", "stderr": "", "note": f"ignored out-of-scope file {f_path}"}
+                elif not repro_cmd:
+                    disposition = "false_positive"
+                    repro_res = {"returncode": 0, "note": "missing repro_cmd"}
+                else:
+                    repro_res = run_sandbox(worktree, venv_name, repro_cmd, timeout=90)
+                    # A valid falsification MUST fail (non-zero exit code) in the sandbox
+                    disposition = "accepted" if repro_res["returncode"] != 0 else "refuted_by_sandbox"
+
+                ledger_item = {
+                    "finding_uid": fid,
+                    "round": round_no,
+                    "file": f_item.get("file"),
+                    "line": f_item.get("line"),
+                    "severity": f_item.get("severity", "medium"),
+                    "summary": f_item.get("summary", ""),
+                    "repro_cmd": repro_cmd,
+                    "disposition": disposition,
+                    "sandbox_rc": repro_res["returncode"],
+                    "sandbox_output": (repro_res.get("stdout", "") + "\n" + repro_res.get("stderr", "")).strip()[-2000:],
+                }
+                ledger["findings_ledger"].append(ledger_item)
+                if disposition == "accepted":
+                    accepted_findings.append(ledger_item)
+
+            r_entry["accepted_findings_count"] = len(accepted_findings)
+            r_entry["refuted_findings_count"] = len(findings) - len(accepted_findings)
+
+            if not accepted_findings:
+                # Re-verify that T2 did not mutate a single byte in the worktree
+                post_t2_tree = compute_committed_tree(worktree)
+                if post_t2_tree != tree_sha:
+                    raise GateError("Worktree mutated during T2 review! Aborting.")
+                verified_tree_sha = tree_sha
+                print(
+                    f"[code-converge] Runde {round_no}: KONVERGENZ ERREICHT "
+                    f"(0 reproduzierbare Befunde, {r_entry['refuted_findings_count']} widerlegt)."
+                )
+                break
+
+            feedback_lines = [
+                f"- [{af['finding_uid']}] {af['file']}:{af['line']} ({af['severity']}): {af['summary']}\n"
+                f"  Repro-CMD: {af['repro_cmd']}\n  Output: {af['sandbox_output'][:600]}"
+                for af in accepted_findings
+            ]
+            feedback_for_t1 = "\n".join(feedback_lines)
+            print(f"[code-converge] Runde {round_no}: {len(accepted_findings)} reproduzierte Befunde -> naechste Runde.")
+
+        if not verified_tree_sha:
+            raise GateError(f"Keine Konvergenz nach {max_rounds} Runden erreicht.")
+
+        # Commit verified state on the isolated worktree branch & bind receipt to exact tree SHA
+        run_cmd(["git", "-C", str(worktree), "add", "-A"], timeout=30)
+        commit_msg = f"{spec['ticket_id']}: verified by code-converge ({run_id})"
+        c_proc = run_cmd(["git", "-C", str(worktree), "commit", "-m", commit_msg], timeout=30)
+        if c_proc.returncode != 0:
+            raise GateError(f"git commit in worktree failed: {c_proc.stderr}")
+
+        commit_sha = git_out(worktree, "rev-parse", "HEAD")
+        committed_tree = git_out(worktree, "rev-parse", "HEAD^{tree}")
+        if committed_tree != verified_tree_sha:
+            raise GateError(f"Tree mismatch after commit: {committed_tree} != {verified_tree_sha}")
+
+        total_findings = len(ledger["findings_ledger"])
+        refuted_total = sum(1 for x in ledger["findings_ledger"] if x["disposition"] != "accepted")
+
+        receipt = {
+            "status": "VERIFIED",
+            "verified_at": utc_now(),
+            "run_id": run_id,
+            "ticket_id": spec["ticket_id"],
+            "spec_sha256": spec_sha,
+            "base_commit": base_commit,
+            "commit_sha": commit_sha,
+            "tree_sha": committed_tree,
+            "venv_name": venv_name,
+            "frozen_tests": frozen_tests,
+            "d1_cmd": spec["commands"]["d1_cmd"],
+            "rounds_used": len(ledger["rounds"]),
+            "findings_total": total_findings,
+            "findings_refuted": refuted_total,
+            "worktree": str(worktree),
+            "branch": branch_name,
+        }
+
+        ledger["status"] = "VERIFIED"
+        ledger["finished_at"] = utc_now()
+        ledger["commit_sha"] = commit_sha
+        ledger["tree_sha"] = committed_tree
+
+        ledger_path = persist_root_record("ledger", run_id, ledger)
+        receipt_path = persist_root_record("receipt", committed_tree, receipt)
+
+        print(f"[code-converge] VERIFIED Commit:  {commit_sha}")
+        print(f"[code-converge] VERIFIED Tree:    {committed_tree}")
+        print(f"[code-converge] Root-Ledger:      {ledger_path}")
+        print(f"[code-converge] Root-Receipt:     {receipt_path}")
+        return 0
+
+    except Exception as exc:
+        ledger["status"] = "FAILED"
+        ledger["finished_at"] = utc_now()
+        ledger["error"] = str(exc)
+        try:
+            lp = persist_root_record("ledger", run_id, ledger)
+            sys.stderr.write(f"[code-converge] Fehler-Ledger gespeichert: {lp}\n")
+        except Exception as persist_exc:
+            sys.stderr.write(f"[code-converge] Ledger-Write fehlgeschlagen: {persist_exc}\n")
+        sys.stderr.write(f"[code-converge] ABBRUCH: {exc}\n")
+        return 1
+
+
+def cmd_verify_receipt(args: argparse.Namespace) -> int:
+    repo = pathlib.Path(args.repo).resolve()
+    dirty = git_out(repo, "status", "--porcelain")
+    if dirty and not args.allow_dirty:
+        sys.stderr.write("[code-converge] ABGELEHNT: Working Tree ist nicht sauber.\n")
+        return 1
+
+    target_ref = args.ref or "HEAD"
+    tree_sha = git_out(repo, "rev-parse", f"{target_ref}^{{tree}}")
+    receipt_file = RECEIPT_DIR / f"{tree_sha}.json"
+    if not receipt_file.exists():
+        sys.stderr.write(f"[code-converge] ABGELEHNT: Kein gueltiges Receipt fuer Tree {tree_sha} unter {RECEIPT_DIR}.\n")
+        return 1
+
+    st = receipt_file.stat()
+    if st.st_uid != 0:
+        sys.stderr.write(f"[code-converge] ABGELEHNT: Receipt {receipt_file} gehoert nicht root (uid={st.st_uid})!\n")
+        return 1
+
+    data = json.loads(receipt_file.read_text(encoding="utf-8"))
+    if data.get("status") != "VERIFIED" or data.get("tree_sha") != tree_sha:
+        sys.stderr.write("[code-converge] ABGELEHNT: Receipt-Inhalt inkonsistent.\n")
+        return 1
+
+    print(f"[code-converge] OK: Tree {tree_sha} verifiziert (Ticket: {data.get('ticket_id')}, Run: {data.get('run_id')}).")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="code-converge")
+    sub = parser.add_subparsers(dest="subcmd", required=True)
+
+    p_run = sub.add_parser("run", help="Fuehrt Red-Gate -> T1 -> D1 -> T2 -> Tree-Receipt aus")
+    p_run.add_argument("--spec", required=True, help="Pfad zur eingefrorenen SPEC.json")
+    p_run.add_argument("--skip-test-author", action="store_true", help="Nutzt bereits im Worktree abgelegte neue Tests")
+    p_run.add_argument("--skip-t1-first-round", action="store_true", help="Fuer deterministische Selbsttests ohne LLM")
+    p_run.set_defaults(func=cmd_run)
+
+    p_ver = sub.add_parser("verify-tree", help="Prueft als Pre-Merge/Deploy-Gate das root-eigene Tree-Receipt")
+    p_ver.add_argument("--repo", default=".", help="Git-Repository oder Worktree")
+    p_ver.add_argument("--ref", default="HEAD", help="Git-Ref (Standard: HEAD)")
+    p_ver.add_argument("--allow-dirty", action="store_true", help="Ignoriert uncommitted Changes bei Ref-Pruefung")
+    p_ver.set_defaults(func=cmd_verify_receipt)
+
+    args = parser.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

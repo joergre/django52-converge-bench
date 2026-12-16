@@ -1,0 +1,21 @@
+{
+  "run_id": "20261216T113314Z_oneshot-b3-deepseek_088912",
+  "ticket_id": "b3-oneshot-deepseek",
+  "ticket_prefix": "b3",
+  "arm": "oneshot-deepseek",
+  "profile": "code-implementierer",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "commit_sha": "f7827515a9050afd7673579b7ab031e36d4f9102",
+  "changed": true,
+  "agent_rc": 0,
+  "duration_s": 58.448,
+  "d1_passed": true,
+  "d1_rc": 0,
+  "ref": "f7827515a9050afd7673579b7ab031e36d4f9102",
+  "holdout_passed": true,
+  "returncode": 0,
+  "stdout": ".                                                                        [100%]\n1 passed in 0.06s\n",
+  "stderr": "",
+  "real_d1_passed": true,
+  "real_d1_rc": 0
+}

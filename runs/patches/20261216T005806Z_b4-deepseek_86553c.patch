@@ -1,0 +1,151 @@
+diff --git a/portal/b4_reporting.py b/portal/b4_reporting.py
+index d941003..84d2cb8 100644
+--- a/portal/b4_reporting.py
++++ b/portal/b4_reporting.py
+@@ -1,18 +1,22 @@
+ from __future__ import annotations
+ 
+-from datetime import date
++from datetime import date, datetime, time, timedelta
++from zoneinfo import ZoneInfo
+ 
+ from django.db.models import QuerySet
+ 
+ from portal.models import Enrollment
+ 
++BERLIN_TZ = ZoneInfo("Europe/Berlin")
++
+ 
+ def get_berlin_daily_enrollments(organization_id: int, target_day: date) -> QuerySet:
+-    # BUG: UTC year/month/day filter ignores Europe/Berlin local midnight across DST switches
+-    # and forgets to filter only STATUS_CONFIRMED ordered by ('created_at', 'id').
++    local_start = datetime.combine(target_day, time.min, tzinfo=BERLIN_TZ)
++    local_end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN_TZ)
++
+     return Enrollment.objects.filter(
+         course__organization_id=organization_id,
+-        created_at__year=target_day.year,
+-        created_at__month=target_day.month,
+-        created_at__day=target_day.day,
+-    )
++        status=Enrollment.STATUS_CONFIRMED,
++        created_at__gte=local_start,
++        created_at__lt=local_end,
++    ).order_by("created_at", "id")
+diff --git a/tests/test_b4_berlin_daily_enrollments.py b/tests/test_b4_berlin_daily_enrollments.py
+new file mode 100644
+index 0000000..95d39b0
+--- /dev/null
++++ b/tests/test_b4_berlin_daily_enrollments.py
+@@ -0,0 +1,111 @@
++from collections.abc import Callable
++from datetime import date, datetime, time, timedelta, timezone
++from zoneinfo import ZoneInfo
++
++import pytest
++from django.contrib.auth import get_user_model
++from django.db.models import QuerySet
++from django.utils import timezone as django_timezone
++
++from portal.b4_reporting import get_berlin_daily_enrollments
++from portal.models import Course, Enrollment, Organization
++
++BERLIN = ZoneInfo("Europe/Berlin")
++
++pytestmark = pytest.mark.django_db
++
++
++@pytest.fixture
++def enrollment_factory(db: object) -> tuple[Organization, Callable[..., Enrollment]]:
++    organization = Organization.objects.create(name="Target organization")
++    other_organization = Organization.objects.create(name="Other organization")
++    course = Course.objects.create(organization=organization, title="Target course")
++    other_course = Course.objects.create(organization=other_organization, title="Other course")
++    user_number = 0
++
++    def create(
++        local_created_at: datetime,
++        *,
++        status: str = Enrollment.STATUS_CONFIRMED,
++        other_organization: bool = False,
++    ) -> Enrollment:
++        nonlocal user_number
++        user_number += 1
++        user = get_user_model().objects.create_user(username=f"enrollment-user-{user_number}")
++        return Enrollment.objects.create(
++            course=other_course if other_organization else course,
++            user=user,
++            status=status,
++            created_at=local_created_at.replace(tzinfo=BERLIN),
++        )
++
++    return organization, create
++
++
++def test_filters_confirmed_enrollments_by_organization_and_exact_berlin_day(
++    enrollment_factory: tuple[Organization, Callable[..., Enrollment]],
++) -> None:
++    organization, create = enrollment_factory
++    before_midnight = create(datetime(2026, 1, 14, 23, 59, 59, 999999))
++    at_midnight = create(datetime(2026, 1, 15, 0, 0, 0))
++    during_day = create(datetime(2026, 1, 15, 12, 0, 0))
++    last_microsecond = create(datetime(2026, 1, 15, 23, 59, 59, 999999))
++    at_next_midnight = create(datetime(2026, 1, 16, 0, 0, 0))
++    cancelled = create(datetime(2026, 1, 15, 13, 0, 0), status=Enrollment.STATUS_CANCELLED)
++    wrong_organization = create(datetime(2026, 1, 15, 14, 0, 0), other_organization=True)
++
++    with django_timezone.override("UTC"):
++        result = get_berlin_daily_enrollments(organization.id, date(2026, 1, 15))
++
++    assert isinstance(result, QuerySet)
++    assert list(result) == [at_midnight, during_day, last_microsecond]
++    assert before_midnight not in result
++    assert at_next_midnight not in result
++    assert cancelled not in result
++    assert wrong_organization not in result
++
++
++@pytest.mark.parametrize(
++    ("target_day", "expected_duration"),
++    [
++        pytest.param(date(2026, 3, 29), timedelta(hours=23), id="spring-forward-23-hour-day"),
++        pytest.param(date(2026, 10, 25), timedelta(hours=25), id="fall-back-25-hour-day"),
++    ],
++)
++def test_uses_real_berlin_midnights_on_dst_transition_days(
++    enrollment_factory: tuple[Organization, Callable[..., Enrollment]],
++    target_day: date,
++    expected_duration: timedelta,
++) -> None:
++    organization, create = enrollment_factory
++    local_start = datetime.combine(target_day, time.min, tzinfo=BERLIN)
++    local_end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN)
++    assert local_end.astimezone(timezone.utc) - local_start.astimezone(timezone.utc) == expected_duration
++
++    before_midnight = create((local_start - timedelta(microseconds=1)).replace(tzinfo=None))
++    at_midnight = create(local_start.replace(tzinfo=None))
++    last_microsecond = create((local_end - timedelta(microseconds=1)).replace(tzinfo=None))
++    at_next_midnight = create(local_end.replace(tzinfo=None))
++
++    with django_timezone.override("UTC"):
++        result = get_berlin_daily_enrollments(organization.id, target_day)
++
++    assert list(result) == [at_midnight, last_microsecond]
++    assert before_midnight not in result
++    assert at_next_midnight not in result
++
++
++def test_orders_by_created_at_then_id_ascending(
++    enrollment_factory: tuple[Organization, Callable[..., Enrollment]],
++) -> None:
++    organization, create = enrollment_factory
++    late = create(datetime(2026, 1, 15, 18, 0, 0))
++    first_with_shared_timestamp = create(datetime(2026, 1, 15, 12, 0, 0))
++    early = create(datetime(2026, 1, 15, 6, 0, 0))
++    second_with_shared_timestamp = create(datetime(2026, 1, 15, 12, 0, 0))
++
++    with django_timezone.override("UTC"):
++        result = get_berlin_daily_enrollments(organization.id, date(2026, 1, 15))
++
++    assert list(result) == [early, first_with_shared_timestamp, second_with_shared_timestamp, late]
++    assert first_with_shared_timestamp.id < second_with_shared_timestamp.id

@@ -1,0 +1,318 @@
+diff --git a/portal/b5_forms.py b/portal/b5_forms.py
+index f9e2035..a7d4ca9 100644
+--- a/portal/b5_forms.py
++++ b/portal/b5_forms.py
+@@ -1,6 +1,8 @@
+-from datetime import date
++from datetime import date, datetime
+ from typing import TypedDict
+ 
++from django.core.exceptions import ValidationError
++
+ from portal.models import Document
+ 
+ 
+@@ -12,10 +14,148 @@ class DocumentUpdatePayload(TypedDict, total=False):
+     valid_until: date | None
+ 
+ 
++UPDATABLE_FIELDS = frozenset({"title", "body", "status", "valid_from", "valid_until"})
++ALLOWED_STATUSES = frozenset({Document.STATUS_DRAFT, Document.STATUS_PUBLISHED})
++TEXT_FIELDS = ("title", "body")
++DATE_FIELDS = ("valid_from", "valid_until")
++MODEL_FIELDS = {field.name: field for field in Document._meta.fields}
++
++
++def _coerce_date(value: object) -> date | None:
++    """Normalise a raw date payload value to a plain ``date``.
++
++    ``None`` is passed through, ``date`` values are accepted as-is and
++    ISO-8601 strings are parsed. Everything else is rejected with ``ValueError``
++    so the caller can report it as a ``ValidationError`` before anything is
++    written. ``datetime`` is explicitly rejected despite being a ``date``
++    subclass, otherwise it would slip through and blow up later during the
++    ``valid_from <= valid_until`` comparison.
++    """
++    if value is None:
++        return None
++    if isinstance(value, datetime):
++        raise ValueError("Erwartet ein Datum ohne Uhrzeit.")
++    if isinstance(value, date):
++        return value
++    if isinstance(value, str):
++        try:
++            return date.fromisoformat(value.strip())
++        except ValueError as exc:
++            raise ValueError("Ungültiges ISO-Datum.") from exc
++    raise ValueError(f"Ungültiger Datumstyp: {type(value).__name__}.")
++
++
++def _validate_updates(
++    doc: Document, updates: dict[str, object]
++) -> dict[str, list[str]]:
++    """Validate the merged document state without touching the instance or the DB."""
++    errors: dict[str, list[str]] = {}
++
++    result: dict[str, object] = {
++        field: updates[field] if field in updates else getattr(doc, field)
++        for field in UPDATABLE_FIELDS
++    }
++
++    # Normalise dates that come from the existing instance too: a freshly
++    # created ``Document`` may still hold an ISO string (or a ``datetime``) in
++    # memory. An unparsed value would either slip past the range check or blow
++    # up with a plain ``TypeError`` instead of a ``ValidationError``.
++    for field in DATE_FIELDS:
++        if field in updates:
++            continue
++        try:
++            result[field] = _coerce_date(result[field])
++        except ValueError as exc:
++            errors.setdefault(field, []).append(str(exc))
++
++    for field in TEXT_FIELDS:
++        value = result[field]
++        if not isinstance(value, str) or not value.strip():
++            errors.setdefault(field, []).append("Darf nicht leer sein.")
++
++    status = result["status"]
++    if not isinstance(status, str) or status not in ALLOWED_STATUSES:
++        errors.setdefault("status", []).append(
++            "Status muss 'draft' oder 'published' sein."
++        )
++
++    valid_from = result["valid_from"]
++    valid_until = result["valid_until"]
++
++    if status == Document.STATUS_PUBLISHED:
++        missing = [
++            name
++            for name, value in (("valid_from", valid_from), ("valid_until", valid_until))
++            if value is None
++        ]
++        for name in missing:
++            errors.setdefault(name, []).append(
++                "Für den Status 'published' erforderlich."
++            )
++
++    if (
++        isinstance(valid_from, date)
++        and not isinstance(valid_from, datetime)
++        and isinstance(valid_until, date)
++        and not isinstance(valid_until, datetime)
++        and valid_from > valid_until
++    ):
++        errors.setdefault("valid_from", []).append(
++            "valid_from darf nicht nach valid_until liegen."
++        )
++
++    # Run the model field validators (``max_length``, choices, ...) so the
++    # merged state is at least as valid as what ``full_clean()`` would accept.
++    for field_name in UPDATABLE_FIELDS:
++        field = MODEL_FIELDS.get(field_name)
++        if field is None:
++            continue
++        try:
++            field.clean(result[field_name], doc)
++        except ValidationError as exc:
++            errors.setdefault(field_name, []).extend(exc.messages)
++
++    return errors
++
++
+ def update_document_metadata(doc: Document, payload: DocumentUpdatePayload) -> Document:
+-    # BUG: Partial updates skip cross-field invariants (published requires both dates,
+-    # valid_from <= valid_until, non-empty stripped title/body, no unknown keys, atomic fail).
+-    for key, val in payload.items():
+-        setattr(doc, key, val)
++    updates: dict[str, object] = dict(payload)
++
++    # Iterate in insertion order instead of sorting: payload keys may have
++    # mixed, non-comparable types and ``sorted()`` would raise a plain
++    # ``TypeError`` instead of a ``ValidationError``.
++    unknown = [key for key in updates if key not in UPDATABLE_FIELDS]
++    if unknown:
++        raise ValidationError(
++            {key: [f"Unbekanntes Feld: {key}."] for key in unknown}
++        )
++
++    errors: dict[str, list[str]] = {}
++
++    # Canonicalise date values up front so that later validation and the
++    # subsequent ``save()`` never see an unparsed string or a ``datetime``.
++    for field in DATE_FIELDS:
++        if field in updates:
++            try:
++                updates[field] = _coerce_date(updates[field])
++            except ValueError as exc:
++                errors.setdefault(field, []).append(str(exc))
++
++    for field in TEXT_FIELDS:
++        value = updates.get(field)
++        if isinstance(value, str):
++            updates[field] = value.strip()
++
++    if errors:
++        raise ValidationError(errors)
++
++    errors = _validate_updates(doc, updates)
++    if errors:
++        raise ValidationError(errors)
++
++    # Only mutate the instance once every check has passed, so a rejected
++    # update can never leak into the in-memory object or a later save.
++    for field, value in updates.items():
++        setattr(doc, field, value)
+     doc.save()
+     return doc
+diff --git a/tests/test_b5_update_document_metadata.py b/tests/test_b5_update_document_metadata.py
+new file mode 100644
+index 0000000..2d5b10a
+--- /dev/null
++++ b/tests/test_b5_update_document_metadata.py
+@@ -0,0 +1,145 @@
++from datetime import date
++from typing import cast
++from unittest.mock import patch
++
++import pytest
++from django.core.exceptions import ValidationError
++
++from portal.b5_forms import DocumentUpdatePayload, update_document_metadata
++from portal.models import Document, Organization
++
++pytestmark = pytest.mark.django_db
++
++DOCUMENT_FIELDS = ("title", "body", "status", "valid_from", "valid_until")
++
++
++@pytest.fixture
++def document() -> Document:
++    organization = Organization.objects.create(name="B5 Testorganisation")
++    return Document.objects.create(
++        organization=organization,
++        title="Originaltitel",
++        body="Originaltext",
++        status=Document.STATUS_DRAFT,
++    )
++
++
++def database_state(doc: Document) -> dict[str, object]:
++    doc.refresh_from_db()
++    return {field: getattr(doc, field) for field in DOCUMENT_FIELDS}
++
++
++def assert_rejected_without_database_changes(doc: Document, payload: DocumentUpdatePayload) -> None:
++    before = database_state(doc)
++
++    with pytest.raises(ValidationError):
++        update_document_metadata(doc, payload)
++
++    assert database_state(doc) == before
++
++
++def test_unknown_key_is_rejected_before_save(document: Document) -> None:
++    before = database_state(document)
++    payload = {"title": "Darf nicht gespeichert werden", "unknown": "value"}
++
++    with patch.object(Document, "save", autospec=True) as save:
++        with pytest.raises(ValidationError):
++            update_document_metadata(document, cast(DocumentUpdatePayload, payload))
++
++    save.assert_not_called()
++    assert database_state(document) == before
++
++
++@pytest.mark.parametrize(
++    "payload",
++    [
++        pytest.param({"title": ""}, id="empty-title"),
++        pytest.param({"title": " \t\n "}, id="whitespace-title"),
++        pytest.param({"body": ""}, id="empty-body"),
++        pytest.param({"body": " \r\n\t "}, id="whitespace-body"),
++        pytest.param({"status": ""}, id="empty-status"),
++        pytest.param({"status": "archived"}, id="unknown-status"),
++        pytest.param({"status": "DRAFT"}, id="wrong-case-status"),
++        pytest.param({"status": "published"}, id="published-without-dates"),
++        pytest.param(
++            {"status": "published", "valid_from": date(2026, 1, 1)},
++            id="published-without-valid-until",
++        ),
++        pytest.param(
++            {"status": "published", "valid_until": date(2026, 1, 31)},
++            id="published-without-valid-from",
++        ),
++        pytest.param(
++            {"valid_from": date(2026, 2, 1), "valid_until": date(2026, 1, 31)},
++            id="reversed-draft-date-range",
++        ),
++        pytest.param(
++            {
++                "status": "published",
++                "valid_from": date(2026, 2, 1),
++                "valid_until": date(2026, 1, 31),
++            },
++            id="reversed-published-date-range",
++        ),
++    ],
++)
++def test_invalid_payload_is_rejected_atomically(document: Document, payload: DocumentUpdatePayload) -> None:
++    assert_rejected_without_database_changes(document, payload)
++
++
++@pytest.mark.parametrize(
++    ("valid_from", "valid_until"),
++    [
++        pytest.param(None, date(2026, 1, 31), id="missing-valid-from"),
++        pytest.param(date(2026, 1, 1), None, id="missing-valid-until"),
++        pytest.param(None, None, id="missing-both-dates"),
++    ],
++)
++def test_existing_published_document_requires_both_dates(
++    document: Document,
++    valid_from: date | None,
++    valid_until: date | None,
++) -> None:
++    document.status = Document.STATUS_PUBLISHED
++    document.valid_from = valid_from
++    document.valid_until = valid_until
++    document.save()
++
++    assert_rejected_without_database_changes(document, {"title": "Neuer Titel"})
++
++
++@pytest.mark.parametrize(
++    "payload",
++    [
++        pytest.param({"valid_from": None}, id="clear-valid-from"),
++        pytest.param({"valid_until": None}, id="clear-valid-until"),
++    ],
++)
++def test_published_document_cannot_lose_required_date(
++    document: Document,
++    payload: DocumentUpdatePayload,
++) -> None:
++    document.status = Document.STATUS_PUBLISHED
++    document.valid_from = date(2026, 1, 1)
++    document.valid_until = date(2026, 1, 31)
++    document.save()
++
++    assert_rejected_without_database_changes(document, payload)
++
++
++@pytest.mark.parametrize(
++    "payload",
++    [
++        pytest.param({"valid_from": date(2026, 2, 1)}, id="start-after-existing-end"),
++        pytest.param({"valid_until": date(2025, 12, 31)}, id="end-before-existing-start"),
++    ],
++)
++def test_partial_date_update_validates_against_existing_date(
++    document: Document,
++    payload: DocumentUpdatePayload,
++) -> None:
++    document.valid_from = date(2026, 1, 1)
++    document.valid_until = date(2026, 1, 31)
++    document.save()
++
++    assert_rejected_without_database_changes(document, payload)

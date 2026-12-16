@@ -1,0 +1,49 @@
+{
+  "ticket_id": "b2-deepseek",
+  "repo_dir": "/workspace/projects/django52-bench/repo",
+  "worktrees_root": "/workspace/projects/django52-bench/worktrees",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "venv_name": "django52",
+  "max_rounds": 3,
+  "profiles": {
+    "testautor": "code-testautor",
+    "implementierer": "code-implementierer",
+    "reviewer": "code-reviewer"
+  },
+  "hermes_cmd": [
+    "/usr/local/bin/z2-call-diss-hermes",
+    "{profile}",
+    "{prompt}"
+  ],
+  "paths": {
+    "new_test_glob": "tests/test_b2*.py",
+    "allowed_impl_globs": [
+      "portal/b2_views.py"
+    ],
+    "forbidden_globs": [
+      "SPEC.json",
+      "pyproject.toml",
+      "manage.py",
+      "bench_project/*",
+      "portal/models.py",
+      "portal/migrations/*",
+      "tests/*"
+    ]
+  },
+  "commands": {
+    "red_gate_cmd": "pytest -q {new_test_files}",
+    "d1_cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q"
+  },
+  "problem_statement": "export_document_view(request, doc_id) in portal/b2_views.py prueft bisher nur @login_required und erlaubt dadurch mandantenuebergreifenden Zugriff (IDOR) sowie unberechtigten Zugriff auf vertrauliche Dokumente.",
+  "acceptance_criteria": [
+    "Superuser (request.user.is_superuser == True) duerfen jedes existierende Dokument per GET exportieren (404 falls doc_id nicht existiert).",
+    "Normale eingeloggte Nutzer benoetigen eine aktive Membership (is_active=True) in doc.organization; fehlt diese (oder ist is_active=False), MUSS HTTP 404 (nicht 403!) geliefert werden, um keine Dokument-IDs fremder Organisationen zu verraten.",
+    "Ist doc.is_confidential == True, darf ein aktiver Member derselben Organisation nur mit role == 'editor' zugreifen; ein aktiver Member derselben Organisation mit role == 'viewer' erhaelt HTTP 403.",
+    "Ist doc.is_confidential == False, duerfen aktive Member derselben Organisation sowohl mit role == 'viewer' als auch 'editor' per GET zugreifen (HTTP 200 mit unveraendertem JSON-Schema).",
+    "Nicht-GET-Requests liefern weiterhin HTTP 405."
+  ],
+  "non_goals": [
+    "Keine Aenderung an portal/models.py oder Datenbank-Migrationen.",
+    "Keine Aenderung von Funktionssignaturen oder bestehenden Modulnamen."
+  ]
+}

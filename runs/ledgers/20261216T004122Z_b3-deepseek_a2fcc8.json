@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T004122Z_b3-deepseek_a2fcc8",
+  "commit_sha": "3e678b044c903779bfba4f8ef1230f8f760fa8da",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T00:49:13+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 226.946,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b3_booking.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b3_booking.py",
+      "duration_s": 0.506,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": ".FFFF..                                                                  [100%]\n=================================== FAILURES ===================================\n___________ test_b3_audit_failure_rolls_back_new_booking_completely ____________\n\n    @pytest.mark.django_db\n    def test_b3_audit_failure_rolls_back_new_booking_completely() -> None:\n        course = _make_course(capacity=2)\n        user = _make_user(\"audit-failure\")\n    \n        def failing_audit_hook(enrollment: Enrollment) -> None:\n            raise RuntimeError(\"Audit fehlgeschlagen\")\n    \n        with pytest.raises(RuntimeError, match=\"Audit fehlgeschlagen\"):\n            book_course_seat(course.pk, user, audit_hook=failing_audit_hook)\n    \n        course.refresh_from_db()\n>       assert course.seats_taken == 0\nE       assert 1 == 0\nE        +  where 1 = <Course: Course object (1)>.seats_taken\n\ntests/test_b3_booking.py:73: AssertionError\n_ test_b3_confirmed_enrollment_is_returned_idempotently_even_when_course_is_full _\n\n    @pytest.mark.django_db\n    def test_b3_confirmed_enrollment_is_returned_idempotently_even_when_course_is_full() -> None:\n        course = _make_course(capacity=1, seats_taken=1)\n        user = _make_user(\"confirmed-user\")\n        existing = _make_enrollment(course, user)\n        audit_hook = Mock()\n    \n        returned: Enrollment | QuotaExceededError\n        try:\n            returned = book_course_seat(course.pk, user, audit_hook=audit_hook)\n        except QuotaExceededError as error:\n            returned = error\n    \n>       assert isinstance(returned, Enrollment), \"Eine vorhandene Buchung darf nicht an der vollen Kapazitaet scheitern\"\nE       AssertionError: Eine vorhandene Buchung darf nicht an der vollen Kapazitaet scheitern\nE       assert False\nE        +  where False = isinstance(QuotaExceededError('Course is full'), Enrollment)\n\ntests/test_b3_booking.py:91: AssertionError\n_____ test_b3_cancelled_enrollment_is_reactivated_with_available_capacity ______\n\n    @pytest.mark.django_db\n    def test_b3_cancelled_enrollment_is_reactivated_with_available_capacity() -> None:\n        course = _make_course(capacity=2)\n        user = _make_user(\"cancelled-user\")\n        existing = _make_enrollment(course, user, status=Enrollment.STATUS_CANCELLED)\n        audit_hook = Mock()\n    \n        returned: Enrollment | IntegrityError\n        try:\n            returned = book_course_seat(course.pk, user, audit_hook=audit_hook)\n        except IntegrityError as error:\n            returned = error\n    \n>       assert isinstance(returned, Enrollment), \"Eine stornierte Buchung muss reaktiviert statt neu angelegt werden\"\nE       AssertionError: Eine stornierte Buchung muss reaktiviert statt neu angelegt werden\nE       assert False\nE        +  where False = isinstance(IntegrityError('UNIQUE constraint failed: portal_enrollment.course_id, portal_enrollment.user_id'), Enrollment)\n\ntests/test_b3_booking.py:113: AssertionError\n___________ test_b3_audit_failure_rolls_back_reactivation_completely ___________\n\n    @pytest.mark.django_db\n    def test_b3_audit_failure_rolls_back_reactivation_completely() -> None:\n        course = _make_course(capacity=2)\n        user = _make_user(\"reactivation-audit-failure\")\n        existing = _make_enrollment(course, user, status=Enrollment.STATUS_CANCELLED)\n    \n        def failing_audit_hook(enrollment: Enrollment) -> None:\n            raise RuntimeError(\"Audit fehlgeschlagen\")\n    \n        caught: RuntimeError | IntegrityError | None\n        try:\n            book_course_seat(course.pk, user, audit_hook=failing_audit_hook)\n        except (RuntimeError, IntegrityError) as error:\n            caught = error\n        else:\n            caught = None\n    \n>       assert isinstance(caught, RuntimeError), \"Der Audit-Fehler muss nach aussen weitergereicht werden\"\nE       AssertionError: Der Audit-Fehler muss nach aussen weitergereicht werden\nE       assert False\nE        +  where False = isinstance(IntegrityError('UNIQUE constraint failed: portal_enrollment.course_id, portal_enrollment.user_id'), RuntimeError)\n\ntests/test_b3_booking.py:141: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b3_booking.py::test_b3_audit_failure_rolls_back_new_booking_completely\nFAILED tests/test_b3_booking.py::test_b3_confirmed_enrollment_is_returned_idempotently_even_when_course_is_full\nFAILED tests/test_b3_booking.py::test_b3_cancelled_enrollment_is_reactivated_with_available_capacity\nFAILED tests/test_b3_booking.py::test_b3_audit_failure_rolls_back_reactivation_completely\n4 failed, 3 passed in 0.13s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "eaac16fcc9100b26974fbd1a3e1be437cfa8a213",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.86,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n........                                                                 [100%]\n8 passed in 0.11s\n"
+      },
+      "impl_files": [
+        "portal/b3_booking.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T00:45:09+00:00",
+      "t1": {
+        "duration_s": 32.011,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 210.606,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T004122Z_b3-deepseek_a2fcc8",
+  "spec_path": "/workspace/projects/django52-bench/specs/b3-deepseek.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T00:41:22+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b3-deepseek",
+  "tree_sha": "eaac16fcc9100b26974fbd1a3e1be437cfa8a213",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T004122Z_b3-deepseek_a2fcc8"
+}

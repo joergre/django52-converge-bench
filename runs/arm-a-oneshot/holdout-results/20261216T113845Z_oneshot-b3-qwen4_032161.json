@@ -1,0 +1,21 @@
+{
+  "run_id": "20261216T113845Z_oneshot-b3-qwen4_032161",
+  "ticket_id": "b3-oneshot-qwen4",
+  "ticket_prefix": "b3",
+  "arm": "oneshot-qwen4",
+  "profile": "code-implementierer-qwen4",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "commit_sha": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "changed": false,
+  "agent_rc": 1,
+  "duration_s": 8.109,
+  "d1_passed": true,
+  "d1_rc": 0,
+  "ref": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "holdout_passed": false,
+  "returncode": 1,
+  "stdout": "F                                                                        [100%]\n=================================== FAILURES ===================================\n________ test_holdout_b3_rollback_on_hook_failure_and_idempotent_rebook ________\n\n    @pytest.mark.django_db\n    def test_holdout_b3_rollback_on_hook_failure_and_idempotent_rebook() -> None:\n        org = Organization.objects.create(name=\"Org\")\n        course = Course.objects.create(organization=org, title=\"K\", capacity=1, seats_taken=0)\n        u1 = User.objects.create_user(username=\"u1\")\n        u2 = User.objects.create_user(username=\"u2\")\n    \n        def boom(_e: Enrollment) -> None:\n            raise RuntimeError(\"audit subsystem down\")\n    \n        with pytest.raises(RuntimeError):\n            book_course_seat(course.id, u1, audit_hook=boom)\n    \n        course.refresh_from_db()\n>       assert course.seats_taken == 0\nE       assert 1 == 0\nE        +  where 1 = <Course: Course object (1)>.seats_taken\n\ntests/test_holdout_b3.py:23: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_holdout_b3.py::test_holdout_b3_rollback_on_hook_failure_and_idempotent_rebook\n1 failed in 0.07s\n",
+  "stderr": "",
+  "real_d1_passed": true,
+  "real_d1_rc": 0
+}

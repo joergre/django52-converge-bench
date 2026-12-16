@@ -1,0 +1,72 @@
+diff --git a/portal/b3_booking.py b/portal/b3_booking.py
+index 00687ce..3cf8608 100644
+--- a/portal/b3_booking.py
++++ b/portal/b3_booking.py
+@@ -1,6 +1,7 @@
+ from collections.abc import Callable
+ 
+ from django.contrib.auth.models import AbstractBaseUser
++from django.db import transaction
+ from django.utils import timezone
+ 
+ from portal.models import Course, Enrollment
+@@ -15,21 +16,41 @@ def book_course_seat(
+     user: AbstractBaseUser,
+     audit_hook: Callable[[Enrollment], None] | None = None,
+ ) -> Enrollment:
+-    # BUG: Non-atomic read-modify-write, ignores reactivating cancelled enrollment cleanly,
+-    # and leaves seats_taken incremented if audit_hook raises an exception.
+-    course = Course.objects.get(pk=course_id)
+-    if course.seats_taken >= course.capacity:
+-        raise QuotaExceededError("Course is full")
+-
+-    course.seats_taken += 1
+-    course.save(update_fields=["seats_taken"])
+-
+-    enrollment = Enrollment.objects.create(
+-        course=course,
+-        user=user,
+-        status=Enrollment.STATUS_CONFIRMED,
+-        created_at=timezone.now(),
+-    )
+-    if audit_hook is not None:
+-        audit_hook(enrollment)
+-    return enrollment
++    with transaction.atomic():
++        # Lock the course row so concurrent bookings cannot oversell seats.
++        course = Course.objects.select_for_update().get(pk=course_id)
++
++        enrollment = (
++            Enrollment.objects.select_for_update()
++            .filter(course=course, user=user)
++            .first()
++        )
++
++        if enrollment is not None and enrollment.status == Enrollment.STATUS_CONFIRMED:
++            # Idempotent: the user already holds a confirmed seat. Return it
++            # without touching seats_taken (even if the course is now full).
++            if audit_hook is not None:
++                audit_hook(enrollment)
++            return enrollment
++
++        # New booking or reactivation of a cancelled enrollment both consume a seat.
++        if course.seats_taken >= course.capacity:
++            raise QuotaExceededError("Course is full")
++
++        course.seats_taken += 1
++        course.save(update_fields=["seats_taken"])
++
++        if enrollment is None:
++            enrollment = Enrollment.objects.create(
++                course=course,
++                user=user,
++                status=Enrollment.STATUS_CONFIRMED,
++                created_at=timezone.now(),
++            )
++        else:
++            enrollment.status = Enrollment.STATUS_CONFIRMED
++            enrollment.save(update_fields=["status"])
++
++        if audit_hook is not None:
++            audit_hook(enrollment)
++        return enrollment

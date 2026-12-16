@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T005806Z_b4-deepseek_86553c",
+  "commit_sha": "1c656da8044fcb5b94b93700f7a793f77a9ab2e4",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T01:04:01+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 166.185,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b4_berlin_daily_enrollments.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b4_berlin_daily_enrollments.py",
+      "duration_s": 0.522,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "F..F                                                                     [100%]\n=================================== FAILURES ===================================\n___ test_filters_confirmed_enrollments_by_organization_and_exact_berlin_day ____\n\nenrollment_factory = (<Organization: Target organization>, <function enrollment_factory.<locals>.create at 0x71e44ce73c10>)\n\n    def test_filters_confirmed_enrollments_by_organization_and_exact_berlin_day(\n        enrollment_factory: tuple[Organization, Callable[..., Enrollment]],\n    ) -> None:\n        organization, create = enrollment_factory\n        before_midnight = create(datetime(2026, 1, 14, 23, 59, 59, 999999))\n        at_midnight = create(datetime(2026, 1, 15, 0, 0, 0))\n        during_day = create(datetime(2026, 1, 15, 12, 0, 0))\n        last_microsecond = create(datetime(2026, 1, 15, 23, 59, 59, 999999))\n        at_next_midnight = create(datetime(2026, 1, 16, 0, 0, 0))\n        cancelled = create(datetime(2026, 1, 15, 13, 0, 0), status=Enrollment.STATUS_CANCELLED)\n        wrong_organization = create(datetime(2026, 1, 15, 14, 0, 0), other_organization=True)\n    \n        with django_timezone.override(\"UTC\"):\n            result = get_berlin_daily_enrollments(organization.id, date(2026, 1, 15))\n    \n        assert isinstance(result, QuerySet)\n>       assert list(result) == [at_midnight, during_day, last_microsecond]\nE       assert [<Enrollment:...t object (6)>] == [<Enrollment:...t object (4)>]\nE         \nE         Left contains one more item: <Enrollment: Enrollment object (6)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:61: AssertionError\n_________________ test_orders_by_created_at_then_id_ascending __________________\n\nenrollment_factory = (<Organization: Target organization>, <function enrollment_factory.<locals>.create at 0x71e44ce95e80>)\n\n    def test_orders_by_created_at_then_id_ascending(\n        enrollment_factory: tuple[Organization, Callable[..., Enrollment]],\n    ) -> None:\n        organization, create = enrollment_factory\n        late = create(datetime(2026, 1, 15, 18, 0, 0))\n        first_with_shared_timestamp = create(datetime(2026, 1, 15, 12, 0, 0))\n        early = create(datetime(2026, 1, 15, 6, 0, 0))\n        second_with_shared_timestamp = create(datetime(2026, 1, 15, 12, 0, 0))\n    \n        with django_timezone.override(\"UTC\"):\n            result = get_berlin_daily_enrollments(organization.id, date(2026, 1, 15))\n    \n>       assert list(result) == [early, first_with_shared_timestamp, second_with_shared_timestamp, late]\nE       assert [<Enrollment:...t object (4)>] == [<Enrollment:...t object (1)>]\nE         \nE         At index 0 diff: <Enrollment: Enrollment object (1)> != <Enrollment: Enrollment object (3)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:110: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_filters_confirmed_enrollments_by_organization_and_exact_berlin_day\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_orders_by_created_at_then_id_ascending\n2 failed, 2 passed in 0.13s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "fc7327fd0f27fe49014d78d26ddc95917f3263f0",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.822,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n.....                                                                    [100%]\n5 passed in 0.10s\n"
+      },
+      "impl_files": [
+        "portal/b4_reporting.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T01:00:52+00:00",
+      "t1": {
+        "duration_s": 23.363,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 164.867,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T005806Z_b4-deepseek_86553c",
+  "spec_path": "/workspace/projects/django52-bench/specs/b4-deepseek.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T00:58:06+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b4-deepseek",
+  "tree_sha": "fc7327fd0f27fe49014d78d26ddc95917f3263f0",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T005806Z_b4-deepseek_86553c"
+}

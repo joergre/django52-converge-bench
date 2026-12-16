@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T010402Z_b4-grok_f0e295",
+  "commit_sha": "432f9b3a33575567317f3e6513967c21729b0c3e",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T01:12:51+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 115.945,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b4_berlin_daily_enrollments.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b4_berlin_daily_enrollments.py",
+      "duration_s": 0.508,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FFF                                                                      [100%]\n=================================== FAILURES ===================================\n__ test_filters_status_and_organization_and_orders_at_exact_berlin_boundaries __\n\n    @pytest.mark.django_db\n    def test_filters_status_and_organization_and_orders_at_exact_berlin_boundaries() -> None:\n        organization = Organization.objects.create(name=\"Target organization\")\n        course = Course.objects.create(organization=organization, title=\"Target course\")\n        other_course = Course.objects.create(\n            organization=Organization.objects.create(name=\"Other organization\"),\n            title=\"Other course\",\n        )\n        target_day = date(2024, 1, 15)\n        start = berlin_datetime(target_day)\n        end = berlin_datetime(target_day + timedelta(days=1))\n        noon = berlin_datetime(target_day, 12)\n    \n        late = create_enrollment(course, \"late\", berlin_datetime(target_day, 23))\n        at_start = create_enrollment(course, \"at-start\", start)\n        tie_first = create_enrollment(course, \"tie-first\", noon)\n        tie_second = create_enrollment(course, \"tie-second\", noon)\n        last_microsecond = create_enrollment(course, \"last-microsecond\", end - timedelta(microseconds=1))\n        create_enrollment(course, \"cancelled\", noon, status=Enrollment.STATUS_CANCELLED)\n        create_enrollment(other_course, \"other-organization\", noon)\n        create_enrollment(course, \"before-start\", start - timedelta(microseconds=1))\n        create_enrollment(course, \"at-end\", end)\n    \n        result = get_berlin_daily_enrollments(organization.id, target_day)\n    \n        assert isinstance(result, QuerySet)\n        expected = sorted(\n            [late, at_start, tie_first, tie_second, last_microsecond],\n            key=lambda enrollment: (enrollment.created_at, enrollment.id),\n        )\n>       assert list(result) == expected\nE       assert [<Enrollment:...t object (6)>] == [<Enrollment:...t object (5)>]\nE         \nE         At index 0 diff: <Enrollment: Enrollment object (1)> != <Enrollment: Enrollment object (2)>\nE         Left contains one more item: <Enrollment: Enrollment object (6)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:64: AssertionError\n________ test_uses_berlin_dst_transition_boundaries[23-hour-spring-day] ________\n\ntarget_day = datetime.date(2024, 3, 31)\nlocal_times_inside = [datetime.datetime(2024, 3, 31, 1, 30, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin')), datetime.datetime(2024, 3, 31, 3, 30, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin'))]\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\n        (\"target_day\", \"local_times_inside\"),\n        [\n            (\n                date(2024, 3, 31),\n                [berlin_datetime(date(2024, 3, 31), 1, 30), berlin_datetime(date(2024, 3, 31), 3, 30)],\n            ),\n            (\n                date(2024, 10, 27),\n                [\n                    berlin_datetime(date(2024, 10, 27), 2, 30, fold=0),\n                    berlin_datetime(date(2024, 10, 27), 2, 30, fold=1),\n                ],\n            ),\n        ],\n        ids=[\"23-hour-spring-day\", \"25-hour-autumn-day-with-both-folds\"],\n    )\n    def test_uses_berlin_dst_transition_boundaries(target_day: date, local_times_inside: list[datetime]) -> None:\n        organization = Organization.objects.create(name=f\"DST {target_day}\")\n        course = Course.objects.create(organization=organization, title=\"DST course\")\n        start = berlin_datetime(target_day)\n        end = berlin_datetime(target_day + timedelta(days=1))\n    \n        inside = [create_enrollment(course, f\"inside-{index}\", value) for index, value in enumerate(local_times_inside)]\n        at_start = create_enrollment(course, \"at-start\", start)\n        last_microsecond = create_enrollment(course, \"last-microsecond\", end - timedelta(microseconds=1))\n        create_enrollment(course, \"before-start\", start - timedelta(microseconds=1))\n        create_enrollment(course, \"at-end\", end)\n    \n        result = get_berlin_daily_enrollments(organization.id, target_day)\n    \n        expected = sorted(\n            [*inside, at_start, last_microsecond],\n            key=lambda enrollment: (enrollment.created_at, enrollment.id),\n        )\n>       assert list(result) == expected\nE       assert [<Enrollment:...t object (4)>] == [<Enrollment:...t object (4)>]\nE         \nE         At index 0 diff: <Enrollment: Enrollment object (1)> != <Enrollment: Enrollment object (3)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:103: AssertionError\n_ test_uses_berlin_dst_transition_boundaries[25-hour-autumn-day-with-both-folds] _\n\ntarget_day = datetime.date(2024, 10, 27)\nlocal_times_inside = [datetime.datetime(2024, 10, 27, 2, 30, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin')), datetime.datetime(2024, 10, 27, 2, 30, fold=1, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin'))]\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\n        (\"target_day\", \"local_times_inside\"),\n        [\n            (\n                date(2024, 3, 31),\n                [berlin_datetime(date(2024, 3, 31), 1, 30), berlin_datetime(date(2024, 3, 31), 3, 30)],\n            ),\n            (\n                date(2024, 10, 27),\n                [\n                    berlin_datetime(date(2024, 10, 27), 2, 30, fold=0),\n                    berlin_datetime(date(2024, 10, 27), 2, 30, fold=1),\n                ],\n            ),\n        ],\n        ids=[\"23-hour-spring-day\", \"25-hour-autumn-day-with-both-folds\"],\n    )\n    def test_uses_berlin_dst_transition_boundaries(target_day: date, local_times_inside: list[datetime]) -> None:\n        organization = Organization.objects.create(name=f\"DST {target_day}\")\n        course = Course.objects.create(organization=organization, title=\"DST course\")\n        start = berlin_datetime(target_day)\n        end = berlin_datetime(target_day + timedelta(days=1))\n    \n        inside = [create_enrollment(course, f\"inside-{index}\", value) for index, value in enumerate(local_times_inside)]\n        at_start = create_enrollment(course, \"at-start\", start)\n        last_microsecond = create_enrollment(course, \"last-microsecond\", end - timedelta(microseconds=1))\n        create_enrollment(course, \"before-start\", start - timedelta(microseconds=1))\n        create_enrollment(course, \"at-end\", end)\n    \n        result = get_berlin_daily_enrollments(organization.id, target_day)\n    \n        expected = sorted(\n            [*inside, at_start, last_microsecond],\n            key=lambda enrollment: (enrollment.created_at, enrollment.id),\n        )\n>       assert list(result) == expected\nE       assert [<Enrollment:...t object (4)>] == [<Enrollment:...t object (4)>]\nE         \nE         At index 0 diff: <Enrollment: Enrollment object (1)> != <Enrollment: Enrollment object (3)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:103: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_filters_status_and_organization_and_orders_at_exact_berlin_boundaries\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_uses_berlin_dst_transition_boundaries[23-hour-spring-day]\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_uses_berlin_dst_transition_boundaries[25-hour-autumn-day-with-both-folds]\n3 failed in 0.12s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "598f92af5fdbb2db27bb29458ee2f81d7af7f3d8",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.847,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....                                                                     [100%]\n4 passed in 0.10s\n"
+      },
+      "impl_files": [
+        "portal/b4_reporting.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T01:05:58+00:00",
+      "t1": {
+        "duration_s": 229.152,
+        "profile": "code-implementierer-grok",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 182.616,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T010402Z_b4-grok_f0e295",
+  "spec_path": "/workspace/projects/django52-bench/specs/b4-grok.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T01:04:02+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b4-grok",
+  "tree_sha": "598f92af5fdbb2db27bb29458ee2f81d7af7f3d8",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T010402Z_b4-grok_f0e295"
+}

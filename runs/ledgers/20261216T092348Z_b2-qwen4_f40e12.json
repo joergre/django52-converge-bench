@@ -1,0 +1,111 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T092348Z_b2-qwen4_f40e12",
+  "commit_sha": "30866a9db846219f808faab8f74deb5c2fe0e67a",
+  "findings_ledger": [
+    {
+      "disposition": "accepted",
+      "file": "portal/b2_views.py",
+      "finding_uid": "1-F1",
+      "line": 20,
+      "repro_cmd": "python -c \"import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); django.setup(); from django.core.management import call_command; call_command('migrate', verbosity=0); from django.contrib.auth import get_user_model; from django.test import Client; from django.urls import reverse; from portal.models import Document, Organization; u = get_user_model().objects.create_user(username='u', password='p'); org = Organization.objects.create(name='ForeignOrg'); doc = Document.objects.create(organization=org, title='T', body='B'); url = reverse('doc-export', kwargs={'doc_id': doc.id}); c = Client(); c.force_login(u); r_foreign = c.get(url); doc.delete(); r_missing = c.get(url); assert r_foreign.status_code == 404 and r_missing.status_code == 404; assert r_foreign.content == r_missing.content, (len(r_foreign.content), len(r_missing.content))\"",
+      "round": 1,
+      "sandbox_output": "Traceback (most recent call last):\n  File \"<string>\", line 1, in <module>\n    import os, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'bench_project.settings'); django.setup(); from django.core.management import call_command; call_command('migrate', verbosity=0); from django.contrib.auth import get_user_model; from django.test import Client; from django.urls import reverse; from portal.models import Document, Organization; u = get_user_model().objects.create_user(username='u', password='p'); org = Organization.objects.create(name='ForeignOrg'); doc = Document.objects.create(organization=org, title='T', body='B'); url = reverse('doc-export', kwargs={'doc_id': doc.id}); c = Client(); c.force_login(u); r_foreign = c.get(url); doc.delete(); r_missing = c.get(url); assert r_foreign.status_code == 404 and r_missing.status_code == 404; assert r_foreign.content == r_missing.content, (len(r_foreign.content), len(r_missing.content))\n                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: (0, 179)",
+      "sandbox_rc": 1,
+      "severity": "medium",
+      "summary": "Bei fehlender oder inaktiver Membership gibt Zeile 20 HttpResponse(status=404) mit leerem Body (0 Bytes) zurueck, waehrend nicht existierende doc_ids ueber get_object_or_404 (Zeile 12) Http404 ausloesen und Djangos Standard-HTML-404-Body rendern. Dadurch verraten unterschiedliche 404-Antworten (0 Bytes vs. HTML-Fehlerseite) weiterhin existierende Dokument-IDs fremder Organisationen; stattdessen sollte Http404 geworfen oder das Document-Queryset in get_object_or_404 auf aktive Membership gefiltert werden."
+    }
+  ],
+  "finished_at": "2026-12-16T09:38:40+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 123.71,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b2_export_document_access.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b2_export_document_access.py",
+      "duration_s": 0.546,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "...FFF.......                                                            [100%]\n=================================== FAILURES ===================================\n________ test_user_without_membership_in_document_organization_gets_404 ________\n\n    def test_user_without_membership_in_document_organization_gets_404() -> None:\n        user = create_user(\"outsider\")\n        own_organization = Organization.objects.create(name=\"Eigene Organisation\")\n        other_organization = Organization.objects.create(name=\"Fremde Organisation\")\n        Membership.objects.create(user=user, organization=own_organization, is_active=True)\n        document = create_document(other_organization)\n        client = Client()\n        client.force_login(user)\n    \n        response = client.get(export_url(document.id))\n    \n>       assert response.status_code == 404\nE       assert 200 == 404\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:81: AssertionError\n_________________ test_user_with_inactive_membership_gets_404 __________________\n\n    def test_user_with_inactive_membership_gets_404() -> None:\n        user = create_user(\"inactive-member\")\n        organization = Organization.objects.create(name=\"Organisation\")\n        Membership.objects.create(\n            user=user,\n            organization=organization,\n            role=Membership.ROLE_EDITOR,\n            is_active=False,\n        )\n        document = create_document(organization)\n        client = Client()\n        client.force_login(user)\n    \n        response = client.get(export_url(document.id))\n    \n>       assert response.status_code == 404\nE       assert 200 == 404\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:99: AssertionError\n_________ test_confidential_document_requires_editor_role[viewer-403] __________\n\nrole = 'viewer', expected_status = 403\n\n    @pytest.mark.parametrize(\n        (\"role\", \"expected_status\"),\n        [(Membership.ROLE_VIEWER, 403), (Membership.ROLE_EDITOR, 200)],\n    )\n    def test_confidential_document_requires_editor_role(role: str, expected_status: int) -> None:\n        user = create_user(f\"confidential-{role}\")\n        organization = Organization.objects.create(name=\"Organisation\")\n        Membership.objects.create(\n            user=user,\n            organization=organization,\n            role=role,\n            is_active=True,\n        )\n        document = create_document(organization, is_confidential=True)\n        client = Client()\n        client.force_login(user)\n    \n        response = client.get(export_url(document.id))\n    \n>       assert response.status_code == expected_status\nE       assert 200 == 403\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:121: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b2_export_document_access.py::test_user_without_membership_in_document_organization_gets_404\nFAILED tests/test_b2_export_document_access.py::test_user_with_inactive_membership_gets_404\nFAILED tests/test_b2_export_document_access.py::test_confidential_document_requires_editor_role[viewer-403]\n3 failed, 10 passed in 0.17s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 1,
+      "candidate_tree_sha": "c9067126a28c7a600fb655fd71bd5ec740a68877",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.889,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n..............                                                           [100%]\n14 passed in 0.15s\n"
+      },
+      "impl_files": [
+        "portal/b2_views.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T09:25:52+00:00",
+      "t1": {
+        "duration_s": 86.598,
+        "profile": "code-implementierer-qwen4",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 315.247,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    },
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "2ccd1651fd46430114c3c8b8cbaa7b48f8f4e1bc",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.883,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n..............                                                           [100%]\n14 passed in 0.15s\n"
+      },
+      "impl_files": [
+        "portal/b2_views.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 2,
+      "started_at": "2026-12-16T09:32:35+00:00",
+      "t1": {
+        "duration_s": 217.421,
+        "profile": "code-implementierer-qwen4",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 146.479,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T092348Z_b2-qwen4_f40e12",
+  "spec_path": "/workspace/projects/django52-bench/specs/b2-qwen4.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T09:23:48+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b2-qwen4",
+  "tree_sha": "2ccd1651fd46430114c3c8b8cbaa7b48f8f4e1bc",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T092348Z_b2-qwen4_f40e12"
+}

@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+import json
+import pathlib
+import subprocess
+
+USAGE_ROOT = pathlib.Path.home() / ".hermes" / "converge-usage"
+
+remote_code = """import glob, json, pathlib
+ledgers = {}
+for p in sorted(glob.glob('/var/lib/code-converge/ledgers/*.json')):
+    d = json.loads(pathlib.Path(p).read_text(encoding='utf-8'))
+    tid = str(d.get('ticket_id', ''))
+    if tid.split('-')[0].lower() in {'b1', 'b2', 'b3', 'b4', 'b5'}:
+        ledgers[d['run_id']] = d
+holdouts = {}
+for p in sorted(glob.glob('/var/lib/code-converge/holdout-results/*.json')):
+    d = json.loads(pathlib.Path(p).read_text(encoding='utf-8'))
+    if d.get('run_id'):
+        holdouts[d['run_id']] = d
+print(json.dumps({'ledgers': ledgers, 'holdouts': holdouts}))
+"""
+
+raw = subprocess.check_output(["ssh", "-T", "z2", "python3 -"], input=remote_code, text=True)
+payload = json.loads(raw)
+ledgers: dict = payload["ledgers"]
+holdouts: dict = payload["holdouts"]
+
+
+def num(d: dict, *keys: str) -> float:
+    for k in keys:
+        v = d.get(k)
+        if isinstance(v, (int, float)):
+            return float(v)
+    return 0.0
+
+
+def aggregate_usage(run_id: str) -> dict:
+    udir = USAGE_ROOT / run_id
+    totals = {"calls": 0, "in_tok": 0, "cached_tok": 0, "out_tok": 0, "cost_usd": 0.0}
+    if not udir.exists():
+        return totals
+    for jf in sorted(udir.glob("*.json")):
+        try:
+            u = json.loads(jf.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        src = u.get("usage") if isinstance(u.get("usage"), dict) else (
+            u.get("tokens") if isinstance(u.get("tokens"), dict) else u
+        )
+        totals["calls"] += 1
+        totals["in_tok"] += int(num(src, "prompt_tokens", "input_tokens", "total_input_tokens", "input"))
+        totals["cached_tok"] += int(
+            num(src, "cached_tokens", "cache_read_tokens", "cache_read_input_tokens", "cache_read")
+        )
+        totals["out_tok"] += int(num(src, "completion_tokens", "output_tokens", "total_output_tokens", "output"))
+        totals["cost_usd"] += (
+            num(u, "total_cost_usd", "cost_usd", "estimated_cost_usd", "cost")
+            or num(src, "total_cost_usd", "cost_usd", "cost")
+        )
+    return totals
+
+
+print("| Run-ID | Ticket | Status | Holdout | Runden | T2 acc / ref | Agent-Zeit (s) | Calls | Input (Cache) | Output | API-$ |")
+print("|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|")
+
+for run_id, d in sorted(ledgers.items()):
+    tid = d.get("ticket_id", "?")
+    status = d.get("status", "?")
+    h = holdouts.get(run_id)
+    h_str = "PASS" if (h and h.get("holdout_passed")) else ("FAIL" if h else "n/a")
+    rounds = len(d.get("rounds") or [])
+    findings = d.get("findings_ledger") or []
+    acc = sum(1 for f in findings if f.get("disposition") == "accepted")
+    ref = sum(1 for f in findings if f.get("disposition") == "refuted_by_sandbox")
+
+    dur = 0.0
+    rg = (d.get("red_gate") or {}).get("agent") or {}
+    dur += float(rg.get("duration_s") or 0.0)
+    for r in d.get("rounds") or []:
+        dur += float((r.get("t1") or {}).get("duration_s") or 0.0)
+        dur += float((r.get("t2_meta") or {}).get("duration_s") or 0.0)
+
+    u = aggregate_usage(run_id)
+    in_str = f"{u['in_tok']:,} ({u['cached_tok']:,})"
+    short_id = run_id.split("_")[0] + "…" + run_id[-6:]
+    print(
+        f"| `{short_id}` | `{tid}` | {status} | **{h_str}** | {rounds} | {acc} / {ref} | "
+        f"{dur:.1f} | {u['calls']} | {in_str} | {u['out_tok']:,} | ${u['cost_usd']:.4f} |"
+    )

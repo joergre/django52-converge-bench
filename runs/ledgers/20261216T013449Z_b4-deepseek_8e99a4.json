@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T013449Z_b4-deepseek_8e99a4",
+  "commit_sha": "2a25312f59bf8e7fa151a6a7fd9b350030ad67b0",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T01:40:46+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 95.922,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b4_berlin_daily_enrollments.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b4_berlin_daily_enrollments.py",
+      "duration_s": 0.497,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FFF                                                                      [100%]\n=================================== FAILURES ===================================\n_ test_daily_enrollments_use_exact_berlin_boundaries_status_and_order[target_day0] _\n\ntarget_day = datetime.date(2026, 1, 15)\n\n    @pytest.mark.parametrize(\n        \"target_day\",\n        [\n            date(2026, 1, 15),\n            date(2026, 3, 29),  # 23-hour day: CEST starts.\n            date(2026, 10, 25),  # 25-hour day: CET starts.\n        ],\n    )\n    def test_daily_enrollments_use_exact_berlin_boundaries_status_and_order(target_day: date) -> None:\n        organization = Organization.objects.create(name=\"Requested organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n        berlin = ZoneInfo(\"Europe/Berlin\")\n        start = datetime.combine(target_day, time.min, tzinfo=berlin)\n        end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=berlin)\n    \n        # Insert out of order so the result cannot accidentally satisfy the ordering requirement by primary key.\n        last = _create_enrollment(\n            organization=organization,\n            username=\"last-instant\",\n            local_created_at=end - timedelta(microseconds=1),\n        )\n        first = _create_enrollment(\n            organization=organization,\n            username=\"first-at-midnight\",\n            local_created_at=start,\n        )\n        same_instant_higher_id = _create_enrollment(\n            organization=organization,\n            username=\"second-at-midnight\",\n            local_created_at=start,\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"before-local-midnight\",\n            local_created_at=start - timedelta(microseconds=1),\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"next-local-midnight\",\n            local_created_at=end,\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"cancelled\",\n            local_created_at=start + timedelta(hours=12),\n            status=Enrollment.STATUS_CANCELLED,\n        )\n        _create_enrollment(\n            organization=other_organization,\n            username=\"other-organization\",\n            local_created_at=start + timedelta(hours=12),\n        )\n    \n        # An active non-Berlin timezone must not change the explicitly requested Berlin calendar day.\n        with timezone.override(\"UTC\"):\n            result = get_berlin_daily_enrollments(organization.id, target_day)\n            assert isinstance(result, QuerySet)\n>           assert list(result.values_list(\"id\", flat=True)) == [first.id, same_instant_higher_id.id, last.id]\nE           assert [1, 5, 6] == [2, 3, 1]\nE             \nE             At index 0 diff: 1 != 2\nE             Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:89: AssertionError\n_ test_daily_enrollments_use_exact_berlin_boundaries_status_and_order[target_day1] _\n\ntarget_day = datetime.date(2026, 3, 29)\n\n    @pytest.mark.parametrize(\n        \"target_day\",\n        [\n            date(2026, 1, 15),\n            date(2026, 3, 29),  # 23-hour day: CEST starts.\n            date(2026, 10, 25),  # 25-hour day: CET starts.\n        ],\n    )\n    def test_daily_enrollments_use_exact_berlin_boundaries_status_and_order(target_day: date) -> None:\n        organization = Organization.objects.create(name=\"Requested organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n        berlin = ZoneInfo(\"Europe/Berlin\")\n        start = datetime.combine(target_day, time.min, tzinfo=berlin)\n        end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=berlin)\n    \n        # Insert out of order so the result cannot accidentally satisfy the ordering requirement by primary key.\n        last = _create_enrollment(\n            organization=organization,\n            username=\"last-instant\",\n            local_created_at=end - timedelta(microseconds=1),\n        )\n        first = _create_enrollment(\n            organization=organization,\n            username=\"first-at-midnight\",\n            local_created_at=start,\n        )\n        same_instant_higher_id = _create_enrollment(\n            organization=organization,\n            username=\"second-at-midnight\",\n            local_created_at=start,\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"before-local-midnight\",\n            local_created_at=start - timedelta(microseconds=1),\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"next-local-midnight\",\n            local_created_at=end,\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"cancelled\",\n            local_created_at=start + timedelta(hours=12),\n            status=Enrollment.STATUS_CANCELLED,\n        )\n        _create_enrollment(\n            organization=other_organization,\n            username=\"other-organization\",\n            local_created_at=start + timedelta(hours=12),\n        )\n    \n        # An active non-Berlin timezone must not change the explicitly requested Berlin calendar day.\n        with timezone.override(\"UTC\"):\n            result = get_berlin_daily_enrollments(organization.id, target_day)\n            assert isinstance(result, QuerySet)\n>           assert list(result.values_list(\"id\", flat=True)) == [first.id, same_instant_higher_id.id, last.id]\nE           assert [1, 5, 6] == [2, 3, 1]\nE             \nE             At index 0 diff: 1 != 2\nE             Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:89: AssertionError\n_ test_daily_enrollments_use_exact_berlin_boundaries_status_and_order[target_day2] _\n\ntarget_day = datetime.date(2026, 10, 25)\n\n    @pytest.mark.parametrize(\n        \"target_day\",\n        [\n            date(2026, 1, 15),\n            date(2026, 3, 29),  # 23-hour day: CEST starts.\n            date(2026, 10, 25),  # 25-hour day: CET starts.\n        ],\n    )\n    def test_daily_enrollments_use_exact_berlin_boundaries_status_and_order(target_day: date) -> None:\n        organization = Organization.objects.create(name=\"Requested organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n        berlin = ZoneInfo(\"Europe/Berlin\")\n        start = datetime.combine(target_day, time.min, tzinfo=berlin)\n        end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=berlin)\n    \n        # Insert out of order so the result cannot accidentally satisfy the ordering requirement by primary key.\n        last = _create_enrollment(\n            organization=organization,\n            username=\"last-instant\",\n            local_created_at=end - timedelta(microseconds=1),\n        )\n        first = _create_enrollment(\n            organization=organization,\n            username=\"first-at-midnight\",\n            local_created_at=start,\n        )\n        same_instant_higher_id = _create_enrollment(\n            organization=organization,\n            username=\"second-at-midnight\",\n            local_created_at=start,\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"before-local-midnight\",\n            local_created_at=start - timedelta(microseconds=1),\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"next-local-midnight\",\n            local_created_at=end,\n        )\n        _create_enrollment(\n            organization=organization,\n            username=\"cancelled\",\n            local_created_at=start + timedelta(hours=12),\n            status=Enrollment.STATUS_CANCELLED,\n        )\n        _create_enrollment(\n            organization=other_organization,\n            username=\"other-organization\",\n            local_created_at=start + timedelta(hours=12),\n        )\n    \n        # An active non-Berlin timezone must not change the explicitly requested Berlin calendar day.\n        with timezone.override(\"UTC\"):\n            result = get_berlin_daily_enrollments(organization.id, target_day)\n            assert isinstance(result, QuerySet)\n>           assert list(result.values_list(\"id\", flat=True)) == [first.id, same_instant_higher_id.id, last.id]\nE           assert [1, 5, 6] == [2, 3, 1]\nE             \nE             At index 0 diff: 1 != 2\nE             Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:89: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_daily_enrollments_use_exact_berlin_boundaries_status_and_order[target_day0]\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_daily_enrollments_use_exact_berlin_boundaries_status_and_order[target_day1]\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_daily_enrollments_use_exact_berlin_boundaries_status_and_order[target_day2]\n3 failed in 0.11s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "6854a7e81eb3db609ab23bedb8eb35c71bfde936",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.819,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....                                                                     [100%]\n4 passed in 0.09s\n"
+      },
+      "impl_files": [
+        "portal/b4_reporting.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T01:36:25+00:00",
+      "t1": {
+        "duration_s": 36.593,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 222.665,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T013449Z_b4-deepseek_8e99a4",
+  "spec_path": "/workspace/projects/django52-bench/specs/b4-deepseek.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T01:34:49+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b4-deepseek",
+  "tree_sha": "6854a7e81eb3db609ab23bedb8eb35c71bfde936",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T013449Z_b4-deepseek_8e99a4"
+}

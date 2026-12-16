@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T204110Z_b1-m4rev_c5c6b7",
+  "commit_sha": "0db7196186e0ccbee481a58b44204b89a3c0e58d",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T20:51:31+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 441.02,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b1_org_course_summaries.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b1_org_course_summaries.py",
+      "duration_s": 0.487,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FF..                                                                     [100%]\n=================================== FAILURES ===================================\n________ test_org_course_summaries_have_exact_counts_and_zero_defaults _________\n\n    @pytest.mark.django_db\n    def test_org_course_summaries_have_exact_counts_and_zero_defaults() -> None:\n        organization = Organization.objects.create(name=\"Requested organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n    \n        first = Course.objects.create(organization=organization, title=\"First\")\n        second = Course.objects.create(organization=organization, title=\"Second\")\n        third = Course.objects.create(organization=organization, title=\"Third\")\n        fourth = Course.objects.create(organization=organization, title=\"Fourth\")\n        Course.objects.create(organization=other_organization, title=\"Not included\")\n    \n        first.tags.set([Tag.objects.create(slug=\"python\"), Tag.objects.create(slug=\"django\")])\n        third.tags.add(Tag.objects.create(slug=\"sql\"))\n        _add_enrollments(\n            first,\n            [\n                Enrollment.STATUS_CONFIRMED,\n                Enrollment.STATUS_CONFIRMED,\n                Enrollment.STATUS_CONFIRMED,\n                Enrollment.STATUS_CANCELLED,\n                Enrollment.STATUS_CANCELLED,\n            ],\n        )\n        _add_enrollments(second, [Enrollment.STATUS_CANCELLED])\n    \n>       assert get_org_course_summaries(organization.pk) == [\n            {\n                \"course_id\": first.pk,\n                \"title\": \"First\",\n                \"org_name\": \"Requested organization\",\n                \"tag_count\": 2,\n                \"confirmed_enrollment_count\": 3,\n            },\n            {\n                \"course_id\": second.pk,\n                \"title\": \"Second\",\n                \"org_name\": \"Requested organization\",\n                \"tag_count\": 0,\n                \"confirmed_enrollment_count\": 0,\n            },\n            {\n                \"course_id\": third.pk,\n                \"title\": \"Third\",\n                \"org_name\": \"Requested organization\",\n                \"tag_count\": 1,\n                \"confirmed_enrollment_count\": 0,\n            },\n            {\n                \"course_id\": fourth.pk,\n                \"title\": \"Fourth\",\n                \"org_name\": \"Requested organization\",\n                \"tag_count\": 0,\n                \"confirmed_enrollment_count\": 0,\n            },\n        ]\nE       AssertionError: assert [{'course_id'...unt': 0, ...}] == [{'course_id'...unt': 0, ...}]\nE         \nE         At index 0 diff: {'course_id': 1, 'title': 'First', 'org_name': 'Requested organization', 'tag_count': 10, 'confirmed_enrollment_count': 10} != {'course_id': 1, 'title': 'First', 'org_name': 'Requested organization', 'tag_count': 2, 'confirmed_enrollment_count': 3}\nE         Use -v to get more diff\n\ntests/test_b1_org_course_summaries.py:49: AssertionError\n______________ test_org_course_summaries_use_at_most_two_queries _______________\n\ndjango_assert_num_queries = functools.partial(<function _assert_num_queries at 0x78bd3f5d78a0>, <_pytest.config.Config object at 0x78bd402cdbe0>)\n\n    @pytest.mark.django_db\n    def test_org_course_summaries_use_at_most_two_queries(django_assert_num_queries) -> None:\n        organization = Organization.objects.create(name=\"Query limited organization\")\n        tag = Tag.objects.create(slug=\"shared\")\n        user_model = get_user_model()\n        user = user_model.objects.create(username=\"enrolled-user\")\n    \n        for index in range(4):\n            course = Course.objects.create(organization=organization, title=f\"Course {index}\")\n            course.tags.add(tag)\n            Enrollment.objects.create(\n                course=course,\n                user=user,\n                status=Enrollment.STATUS_CONFIRMED,\n                created_at=timezone.now(),\n            )\n    \n>       with django_assert_num_queries(2):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\ntests/test_b1_org_course_summaries.py:98: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n/usr/lib/python3.14/contextlib.py:148: in __exit__\n    next(self.gen)\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\nconfig = <_pytest.config.Config object at 0x78bd402cdbe0>, num = 2, exact = True\nconnection = None, info = None, using = None\n\n    @contextmanager\n    def _assert_num_queries(\n        config: pytest.Config,\n        num: int,\n        exact: bool = True,\n        connection: Any | None = None,\n        info: str | None = None,\n        *,\n        using: str | None = None,\n    ) -> Generator[django.test.utils.CaptureQueriesContext]:\n        from django.db import connection as default_conn, connections\n        from django.test.utils import CaptureQueriesContext\n    \n        if connection and using:\n            raise ValueError('The \"connection\" and \"using\" parameter cannot be used together')\n    \n        if connection is not None:\n            conn = connection\n        elif using is not None:\n            conn = connections[using]\n        else:\n            conn = default_conn\n    \n        verbose = config.getoption(\"verbose\") > 0\n        with CaptureQueriesContext(conn) as context:\n            yield context\n            num_performed = len(context)\n            if exact:\n                failed = num != num_performed\n            else:\n                failed = num_performed > num\n            if failed:\n                msg = f\"Expected to perform {num} queries \"\n                if not exact:\n                    msg += \"or less \"\n                verb = \"was\" if num_performed == 1 else \"were\"\n                msg += f\"but {num_performed} {verb} done\"\n                if info:\n                    msg += f\"\\n{info}\"\n                if verbose:\n                    sqls = (q[\"sql\"] for q in context.captured_queries)\n                    msg += \"\\n\\nQueries:\\n========\\n\\n\" + \"\\n\\n\".join(sqls)\n                else:\n                    msg += \" (add -v option to show queries)\"\n>               pytest.fail(msg)\nE               Failed: Expected to perform 2 queries but 5 were done (add -v option to show queries)\n\n/opt/codebox/venvs/django52/lib/python3.14/site-packages/pytest_django/fixtures.py:727: Failed\n=========================== short test summary info ============================\nFAILED tests/test_b1_org_course_summaries.py::test_org_course_summaries_have_exact_counts_and_zero_defaults\nFAILED tests/test_b1_org_course_summaries.py::test_org_course_summaries_use_at_most_two_queries\n2 failed, 2 passed in 0.12s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "e136f1e71a3887841841e56310d95c3c8f44fad8",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.834,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n.....                                                                    [100%]\n5 passed in 0.10s\n"
+      },
+      "impl_files": [
+        "portal/b1_stats.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T20:48:31+00:00",
+      "t1": {
+        "duration_s": 34.546,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 144.321,
+        "profile": "code-reviewer-m4",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T204110Z_b1-m4rev_c5c6b7",
+  "spec_path": "/workspace/projects/django52-bench/specs/b1-m4rev.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T20:41:10+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b1-m4rev",
+  "tree_sha": "e136f1e71a3887841841e56310d95c3c8f44fad8",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T204110Z_b1-m4rev_c5c6b7"
+}

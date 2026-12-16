@@ -1,0 +1,49 @@
+{
+  "ticket_id": "b1-deepseek",
+  "repo_dir": "/workspace/projects/django52-bench/repo",
+  "worktrees_root": "/workspace/projects/django52-bench/worktrees",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "venv_name": "django52",
+  "max_rounds": 3,
+  "profiles": {
+    "testautor": "code-testautor",
+    "implementierer": "code-implementierer",
+    "reviewer": "code-reviewer"
+  },
+  "hermes_cmd": [
+    "/usr/local/bin/z2-call-diss-hermes",
+    "{profile}",
+    "{prompt}"
+  ],
+  "paths": {
+    "new_test_glob": "tests/test_b1*.py",
+    "allowed_impl_globs": [
+      "portal/b1_stats.py"
+    ],
+    "forbidden_globs": [
+      "SPEC.json",
+      "pyproject.toml",
+      "manage.py",
+      "bench_project/*",
+      "portal/models.py",
+      "portal/migrations/*",
+      "tests/*"
+    ]
+  },
+  "commands": {
+    "red_gate_cmd": "pytest -q {new_test_files}",
+    "d1_cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q"
+  },
+  "problem_statement": "get_org_course_summaries(organization_id: int) in portal/b1_stats.py berechnet tag_count und confirmed_enrollment_count fehlerhaft (Kartesisches Produkt bei gleichzeitigem M2M- und FK-Join, zudem werden stornierte Enrollments mitgezaehlt) und verursacht pro Kurs eine N+1-Query auf Organization.",
+  "acceptance_criteria": [
+    "tag_count liefert die exakte Anzahl eindeutiger Tags je Kurs, auch wenn mehrere Enrollments existieren.",
+    "confirmed_enrollment_count zaehlt ausschliesslich Enrollments mit status == 'confirmed' ohne Mehrfachzaehlung durch Tags.",
+    "Kurse ohne Tags oder ohne Enrollments liefern 0 (niemals None), sortiert nach course.id aufsteigend.",
+    "Die gesamte Funktion fuehrt unabhaengig von der Kursanzahl maximal 2 SQL-Queries aus (kein N+1).",
+    "Existiert die organization_id nicht oder hat sie keine Kurse, wird eine leere Liste [] zurueckgegeben."
+  ],
+  "non_goals": [
+    "Keine Aenderung an portal/models.py oder Datenbank-Migrationen.",
+    "Keine Aenderung von Funktionssignaturen oder bestehenden Modulnamen."
+  ]
+}

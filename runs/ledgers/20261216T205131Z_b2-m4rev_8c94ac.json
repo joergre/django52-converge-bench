@@ -1,0 +1,111 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T205131Z_b2-m4rev_8c94ac",
+  "commit_sha": "8f17f423418055d88d7f7cf0f8aa60eea307178c",
+  "findings_ledger": [
+    {
+      "disposition": "accepted",
+      "file": "portal/b2_views.py",
+      "finding_uid": "1-F1",
+      "line": 28,
+      "repro_cmd": "python -c \"import os, sys, django; os.environ.setdefault('DJANGO_SETTINGS_MODULE','bench_project.settings'); django.setup(); from django.test.utils import setup_test_environment; from django.test.runner import DiscoverRunner; setup_test_environment(); r = DiscoverRunner(verbosity=0, interactive=False); old = r.setup_databases(); from django.contrib.auth import get_user_model; from django.test import Client; from portal.models import Document, Organization; org = Organization.objects.create(name='repro-org'); doc = Document.objects.create(organization=org, title='t', body='b'); u = get_user_model().objects.create_user(username='repro-user', password='p'); c = Client(); c.force_login(u); foreign = c.get('/documents/%d/export/' % doc.pk); missing = c.get('/documents/987654321/export/'); r.teardown_databases(old); leak = (foreign.status_code == 404 and missing.status_code == 404 and foreign.content != missing.content); leak and sys.exit('IDOR-ORACLE: no-membership 404 body=%r (len=%d) vs nonexistent-doc 404 body=%r (len=%d)' % (foreign.content[:40], len(foreign.content), missing.content[:40], len(missing.content))); print('OK: 404s indistinguishable', foreign.status_code, missing.status_code, len(foreign.content), len(missing.content))\"",
+      "round": 1,
+      "sandbox_output": "IDOR-ORACLE: no-membership 404 body=b'' (len=0) vs nonexistent-doc 404 body=b'\\n<!doctype html>\\n<html lang=\"en\">\\n<head>' (len=179)",
+      "sandbox_rc": 1,
+      "severity": "high",
+      "summary": "Die 404 fuer fehlende/inaktive Membership wird als leeres HttpResponse(status=404) zurueckgegeben, waehrend eine nicht existierende doc_id ueber get_object_or_404 -> Http404 -> Djangos Default-404-Seite (nicht-leerer HTML-Body, andere Content-Length) beantwortet wird. Damit bleibt ein Existenz-Orakel bestehen: ein eingeloggter Nutzer kann fremde Dokument-IDs organisationsuebergreifend enumerieren (leerer Body = ID existiert, Default-404-Seite = ID existiert nicht) - genau die Information, die das Kriterium '404 statt 403, um keine Dokument-IDs fremder Organisationen zu verraten' verbergen soll. Korrekt waere ein raise Http404 (identische Response wie beim Nicht-Existenz-Fall)."
+    }
+  ],
+  "finished_at": "2026-12-16T21:02:02+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 179.376,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b2_export_document_access.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b2_export_document_access.py",
+      "duration_s": 0.582,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "...FFFFFFF.........                                                      [100%]\n=================================== FAILURES ===================================\n____ test_user_without_membership_in_document_organization_gets_404[False] _____\n\nhas_active_membership_elsewhere = False\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\"has_active_membership_elsewhere\", [False, True])\n    def test_user_without_membership_in_document_organization_gets_404(\n        has_active_membership_elsewhere: bool,\n    ) -> None:\n        document_organization = Organization.objects.create(name=\"Dokument-Organisation\")\n        document = Document.objects.create(\n            organization=document_organization,\n            title=\"Fremdes Dokument\",\n            body=\"Darf nicht exportiert werden\",\n        )\n        user = get_user_model().objects.create_user(\n            username=f\"ohne-mitgliedschaft-{has_active_membership_elsewhere}\",\n            password=\"test-password\",\n        )\n        if has_active_membership_elsewhere:\n            other_organization = Organization.objects.create(name=\"Andere Organisation\")\n            Membership.objects.create(\n                user=user,\n                organization=other_organization,\n                role=Membership.ROLE_EDITOR,\n                is_active=True,\n            )\n    \n        response = export_as(Client(), user, document)\n    \n>       assert response.status_code == 404\nE       assert 200 == 404\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:89: AssertionError\n_____ test_user_without_membership_in_document_organization_gets_404[True] _____\n\nhas_active_membership_elsewhere = True\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\"has_active_membership_elsewhere\", [False, True])\n    def test_user_without_membership_in_document_organization_gets_404(\n        has_active_membership_elsewhere: bool,\n    ) -> None:\n        document_organization = Organization.objects.create(name=\"Dokument-Organisation\")\n        document = Document.objects.create(\n            organization=document_organization,\n            title=\"Fremdes Dokument\",\n            body=\"Darf nicht exportiert werden\",\n        )\n        user = get_user_model().objects.create_user(\n            username=f\"ohne-mitgliedschaft-{has_active_membership_elsewhere}\",\n            password=\"test-password\",\n        )\n        if has_active_membership_elsewhere:\n            other_organization = Organization.objects.create(name=\"Andere Organisation\")\n            Membership.objects.create(\n                user=user,\n                organization=other_organization,\n                role=Membership.ROLE_EDITOR,\n                is_active=True,\n            )\n    \n        response = export_as(Client(), user, document)\n    \n>       assert response.status_code == 404\nE       assert 200 == 404\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:89: AssertionError\n____________ test_inactive_membership_always_gets_404[False-viewer] ____________\n\nrole = 'viewer', is_confidential = False\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\"role\", [Membership.ROLE_VIEWER, Membership.ROLE_EDITOR])\n    @pytest.mark.parametrize(\"is_confidential\", [False, True])\n    def test_inactive_membership_always_gets_404(role: str, is_confidential: bool) -> None:\n        organization = Organization.objects.create(name=f\"Inaktiv-{role}-{is_confidential}\")\n        document = Document.objects.create(\n            organization=organization,\n            title=\"Dokument für inaktive Mitgliedschaft\",\n            body=\"Darf nicht exportiert werden\",\n            is_confidential=is_confidential,\n        )\n        user = get_user_model().objects.create_user(\n            username=f\"inaktiv-{role}-{is_confidential}\",\n            password=\"test-password\",\n        )\n        Membership.objects.create(\n            user=user,\n            organization=organization,\n            role=role,\n            is_active=False,\n        )\n    \n        response = export_as(Client(), user, document)\n    \n>       assert response.status_code == 404\nE       assert 200 == 404\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:116: AssertionError\n____________ test_inactive_membership_always_gets_404[False-editor] ____________\n\nrole = 'editor', is_confidential = False\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\"role\", [Membership.ROLE_VIEWER, Membership.ROLE_EDITOR])\n    @pytest.mark.parametrize(\"is_confidential\", [False, True])\n    def test_inactive_membership_always_gets_404(role: str, is_confidential: bool) -> None:\n        organization = Organization.objects.create(name=f\"Inaktiv-{role}-{is_confidential}\")\n        document = Document.objects.create(\n            organization=organization,\n            title=\"Dokument für inaktive Mitgliedschaft\",\n            body=\"Darf nicht exportiert werden\",\n            is_confidential=is_confidential,\n        )\n        user = get_user_model().objects.create_user(\n            username=f\"inaktiv-{role}-{is_confidential}\",\n            password=\"test-password\",\n        )\n        Membership.objects.create(\n            user=user,\n            organization=organization,\n            role=role,\n            is_active=False,\n        )\n    \n        response = export_as(Client(), user, document)\n    \n>       assert response.status_code == 404\nE       assert 200 == 404\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:116: AssertionError\n____________ test_inactive_membership_always_gets_404[True-viewer] _____________\n\nrole = 'viewer', is_confidential = True\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\"role\", [Membership.ROLE_VIEWER, Membership.ROLE_EDITOR])\n    @pytest.mark.parametrize(\"is_confidential\", [False, True])\n    def test_inactive_membership_always_gets_404(role: str, is_confidential: bool) -> None:\n        organization = Organization.objects.create(name=f\"Inaktiv-{role}-{is_confidential}\")\n        document = Document.objects.create(\n            organization=organization,\n            title=\"Dokument für inaktive Mitgliedschaft\",\n            body=\"Darf nicht exportiert werden\",\n            is_confidential=is_confidential,\n        )\n        user = get_user_model().objects.create_user(\n            username=f\"inaktiv-{role}-{is_confidential}\",\n            password=\"test-password\",\n        )\n        Membership.objects.create(\n            user=user,\n            organization=organization,\n            role=role,\n            is_active=False,\n        )\n    \n        response = export_as(Client(), user, document)\n    \n>       assert response.status_code == 404\nE       assert 200 == 404\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:116: AssertionError\n____________ test_inactive_membership_always_gets_404[True-editor] _____________\n\nrole = 'editor', is_confidential = True\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\"role\", [Membership.ROLE_VIEWER, Membership.ROLE_EDITOR])\n    @pytest.mark.parametrize(\"is_confidential\", [False, True])\n    def test_inactive_membership_always_gets_404(role: str, is_confidential: bool) -> None:\n        organization = Organization.objects.create(name=f\"Inaktiv-{role}-{is_confidential}\")\n        document = Document.objects.create(\n            organization=organization,\n            title=\"Dokument für inaktive Mitgliedschaft\",\n            body=\"Darf nicht exportiert werden\",\n            is_confidential=is_confidential,\n        )\n        user = get_user_model().objects.create_user(\n            username=f\"inaktiv-{role}-{is_confidential}\",\n            password=\"test-password\",\n        )\n        Membership.objects.create(\n            user=user,\n            organization=organization,\n            role=role,\n            is_active=False,\n        )\n    \n        response = export_as(Client(), user, document)\n    \n>       assert response.status_code == 404\nE       assert 200 == 404\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:116: AssertionError\n____ test_active_member_with_confidential_document_requires_editor[viewer] _____\n\nrole = 'viewer'\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\"role\", [Membership.ROLE_VIEWER, Membership.ROLE_EDITOR])\n    def test_active_member_with_confidential_document_requires_editor(role: str) -> None:\n        organization = Organization.objects.create(name=f\"Vertraulich-{role}\")\n        document = Document.objects.create(\n            organization=organization,\n            title=\"Vertrauliches Dokument\",\n            body=\"Geheimer Inhalt\",\n            is_confidential=True,\n        )\n        user = get_user_model().objects.create_user(\n            username=f\"vertraulich-{role}\",\n            password=\"test-password\",\n        )\n        Membership.objects.create(\n            user=user,\n            organization=organization,\n            role=role,\n            is_active=True,\n        )\n    \n        response = export_as(Client(), user, document)\n    \n        expected_status = 200 if role == Membership.ROLE_EDITOR else 403\n>       assert response.status_code == expected_status\nE       assert 200 == 403\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\n\ntests/test_b2_export_document_access.py:143: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b2_export_document_access.py::test_user_without_membership_in_document_organization_gets_404[False]\nFAILED tests/test_b2_export_document_access.py::test_user_without_membership_in_document_organization_gets_404[True]\nFAILED tests/test_b2_export_document_access.py::test_inactive_membership_always_gets_404[False-viewer]\nFAILED tests/test_b2_export_document_access.py::test_inactive_membership_always_gets_404[False-editor]\nFAILED tests/test_b2_export_document_access.py::test_inactive_membership_always_gets_404[True-viewer]\nFAILED tests/test_b2_export_document_access.py::test_inactive_membership_always_gets_404[True-editor]\nFAILED tests/test_b2_export_document_access.py::test_active_member_with_confidential_document_requires_editor[viewer]\n7 failed, 12 passed in 0.20s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 1,
+      "candidate_tree_sha": "39f49d42315addf74d437c13b39aac1deb0a7845",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.912,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....................                                                     [100%]\n20 passed in 0.18s\n"
+      },
+      "impl_files": [
+        "portal/b2_views.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T20:54:31+00:00",
+      "t1": {
+        "duration_s": 25.542,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 205.116,
+        "profile": "code-reviewer-m4",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    },
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "9cd428d55bd63e47e1337ed5bde5a798e0b46c40",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.906,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....................                                                     [100%]\n20 passed in 0.18s\n"
+      },
+      "impl_files": [
+        "portal/b2_views.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 2,
+      "started_at": "2026-12-16T20:58:23+00:00",
+      "t1": {
+        "duration_s": 39.704,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 177.673,
+        "profile": "code-reviewer-m4",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T205131Z_b2-m4rev_8c94ac",
+  "spec_path": "/workspace/projects/django52-bench/specs/b2-m4rev.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T20:51:31+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b2-m4rev",
+  "tree_sha": "9cd428d55bd63e47e1337ed5bde5a798e0b46c40",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T205131Z_b2-m4rev_8c94ac"
+}

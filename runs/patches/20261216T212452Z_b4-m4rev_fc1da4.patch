@@ -1,0 +1,120 @@
+diff --git a/portal/b4_reporting.py b/portal/b4_reporting.py
+index d941003..db08654 100644
+--- a/portal/b4_reporting.py
++++ b/portal/b4_reporting.py
+@@ -1,18 +1,25 @@
+ from __future__ import annotations
+ 
+-from datetime import date
++from datetime import date, datetime, time, timedelta
++from zoneinfo import ZoneInfo
+ 
+ from django.db.models import QuerySet
+ 
+ from portal.models import Enrollment
+ 
++BERLIN_TZ = ZoneInfo("Europe/Berlin")
++
+ 
+ def get_berlin_daily_enrollments(organization_id: int, target_day: date) -> QuerySet:
+-    # BUG: UTC year/month/day filter ignores Europe/Berlin local midnight across DST switches
+-    # and forgets to filter only STATUS_CONFIRMED ordered by ('created_at', 'id').
++    # Compute the exact local day boundaries in Europe/Berlin. Using ZoneInfo with
++    # aware datetimes lets the UTC offset shift with DST, so 23-hour (spring forward)
++    # and 25-hour (fall back) days are handled without fixed 24h offsets.
++    local_start = datetime.combine(target_day, time.min, tzinfo=BERLIN_TZ)
++    local_end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN_TZ)
++
+     return Enrollment.objects.filter(
+         course__organization_id=organization_id,
+-        created_at__year=target_day.year,
+-        created_at__month=target_day.month,
+-        created_at__day=target_day.day,
+-    )
++        status=Enrollment.STATUS_CONFIRMED,
++        created_at__gte=local_start,
++        created_at__lt=local_end,
++    ).order_by("created_at", "id")
+diff --git a/tests/test_b4_berlin_daily_enrollments.py b/tests/test_b4_berlin_daily_enrollments.py
+new file mode 100644
+index 0000000..bae9f5b
+--- /dev/null
++++ b/tests/test_b4_berlin_daily_enrollments.py
+@@ -0,0 +1,77 @@
++from datetime import date, datetime, time, timedelta, timezone
++from zoneinfo import ZoneInfo
++
++import pytest
++from django.contrib.auth import get_user_model
++from django.db.models import QuerySet
++from django.utils import timezone as django_timezone
++
++from portal.b4_reporting import get_berlin_daily_enrollments
++from portal.models import Course, Enrollment, Organization
++
++BERLIN = ZoneInfo("Europe/Berlin")
++UTC = timezone.utc
++
++
++def create_enrollment(
++    course: Course,
++    username: str,
++    local_created_at: datetime,
++    status: str = Enrollment.STATUS_CONFIRMED,
++) -> Enrollment:
++    user = get_user_model().objects.create_user(username=username)
++    return Enrollment.objects.create(
++        course=course,
++        user=user,
++        status=status,
++        created_at=local_created_at.astimezone(UTC),
++    )
++
++
++@pytest.mark.django_db
++@pytest.mark.parametrize(
++    "target_day",
++    [date(2026, 3, 29), date(2026, 10, 25)],
++    ids=["spring-forward-23-hours", "fall-back-25-hours"],
++)
++def test_daily_enrollments_use_exact_berlin_boundaries(target_day: date) -> None:
++    organization = Organization.objects.create(name="Target organization")
++    course = Course.objects.create(organization=organization, title="Target course")
++    other_course = Course.objects.create(
++        organization=Organization.objects.create(name="Other organization"),
++        title="Other course",
++    )
++
++    local_start = datetime.combine(target_day, time.min, tzinfo=BERLIN)
++    local_end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN)
++    local_noon = local_start + timedelta(hours=12)
++
++    # Create out of chronological order so database/insertion order cannot pass accidentally.
++    last_included = create_enrollment(
++        course, "last-included", local_end - timedelta(microseconds=1)
++    )
++    create_enrollment(course, "excluded-at-end", local_end)
++    create_enrollment(
++        course, "excluded-before-start", local_start - timedelta(microseconds=1)
++    )
++    first_at_noon = create_enrollment(course, "first-at-noon", local_noon)
++    second_at_noon = create_enrollment(course, "second-at-noon", local_noon)
++    create_enrollment(
++        course,
++        "cancelled",
++        local_noon,
++        status=Enrollment.STATUS_CANCELLED,
++    )
++    create_enrollment(other_course, "other-organization", local_noon)
++    first_included = create_enrollment(course, "first-included", local_start)
++
++    # Berlin filtering must not depend on the process's active display timezone.
++    with django_timezone.override("UTC"):
++        result = get_berlin_daily_enrollments(organization.id, target_day)
++        actual = list(result)
++
++    assert isinstance(result, QuerySet)
++    assert actual == sorted(
++        [first_included, first_at_noon, second_at_noon, last_included],
++        key=lambda enrollment: (enrollment.created_at, enrollment.id),
++    )

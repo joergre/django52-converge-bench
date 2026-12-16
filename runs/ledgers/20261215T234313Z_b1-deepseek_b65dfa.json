@@ -1,0 +1,88 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261215T234313Z_b1-deepseek_b65dfa",
+  "commit_sha": "4d39d25a14bd03d80116b11adc4d656ab07f09e9",
+  "findings_ledger": [],
+  "finished_at": "2026-12-15T23:46:42+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 59.229,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b1_stats.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b1_stats.py",
+      "duration_s": 0.497,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FF.                                                                      [100%]\n=================================== FAILURES ===================================\n____ test_course_summaries_use_distinct_tags_and_only_confirmed_enrollments ____\n\n    @pytest.mark.django_db\n    def test_course_summaries_use_distinct_tags_and_only_confirmed_enrollments() -> None:\n        organization = Organization.objects.create(name=\"Requested organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n        first_tag = Tag.objects.create(slug=\"first\")\n        second_tag = Tag.objects.create(slug=\"second\")\n    \n        course_with_tags = Course.objects.create(organization=organization, title=\"Tags and enrollments\")\n        course_without_tags = Course.objects.create(organization=organization, title=\"Enrollments only\")\n        course_without_enrollments = Course.objects.create(organization=organization, title=\"Tags only\")\n        empty_course = Course.objects.create(organization=organization, title=\"Empty\")\n        Course.objects.create(organization=other_organization, title=\"Must not be returned\")\n    \n        course_with_tags.tags.add(first_tag, second_tag)\n        course_without_enrollments.tags.add(first_tag)\n    \n        enrollment_statuses = (\n            (course_with_tags, Enrollment.STATUS_CONFIRMED),\n            (course_with_tags, Enrollment.STATUS_CONFIRMED),\n            (course_with_tags, Enrollment.STATUS_CANCELLED),\n            (course_without_tags, Enrollment.STATUS_CONFIRMED),\n            (course_without_tags, Enrollment.STATUS_CONFIRMED),\n            (course_without_tags, Enrollment.STATUS_CANCELLED),\n        )\n        for index, (course, status) in enumerate(enrollment_statuses):\n            user = get_user_model().objects.create_user(username=f\"enrolled-{index}\")\n            Enrollment.objects.create(\n                course=course,\n                user=user,\n                status=status,\n                created_at=timezone.now(),\n            )\n    \n>       assert get_org_course_summaries(organization.id) == [\n            {\n                \"course_id\": course_with_tags.id,\n                \"title\": \"Tags and enrollments\",\n                \"org_name\": \"Requested organization\",\n                \"tag_count\": 2,\n                \"confirmed_enrollment_count\": 2,\n            },\n            {\n                \"course_id\": course_without_tags.id,\n                \"title\": \"Enrollments only\",\n                \"org_name\": \"Requested organization\",\n                \"tag_count\": 0,\n                \"confirmed_enrollment_count\": 2,\n            },\n            {\n                \"course_id\": course_without_enrollments.id,\n                \"title\": \"Tags only\",\n                \"org_name\": \"Requested organization\",\n                \"tag_count\": 1,\n                \"confirmed_enrollment_count\": 0,\n            },\n            {\n                \"course_id\": empty_course.id,\n                \"title\": \"Empty\",\n                \"org_name\": \"Requested organization\",\n                \"tag_count\": 0,\n                \"confirmed_enrollment_count\": 0,\n            },\n        ]\nE       AssertionError: assert [{'course_id'...unt': 0, ...}] == [{'course_id'...unt': 0, ...}]\nE         \nE         At index 0 diff: {'course_id': 1, 'title': 'Tags and enrollments', 'org_name': 'Requested organization', 'tag_count': 6, 'confirmed_enrollment_count': 6} != {'course_id': 1, 'title': 'Tags and enrollments', 'org_name': 'Requested organization', 'tag_count': 2, 'confirmed_enrollment_count': 2}\nE         Use -v to get more diff\n\ntests/test_b1_stats.py:44: AssertionError\n___ test_course_summaries_use_at_most_two_queries_regardless_of_course_count ___\n\n    @pytest.mark.django_db\n    def test_course_summaries_use_at_most_two_queries_regardless_of_course_count() -> None:\n        organization = Organization.objects.create(name=\"Organization with several courses\")\n        for index in range(4):\n            Course.objects.create(organization=organization, title=f\"Course {index}\")\n    \n        with CaptureQueriesContext(connection) as queries:\n            summaries = get_org_course_summaries(organization.id)\n    \n        assert len(summaries) == 4\n>       assert len(queries) <= 2, f\"Expected at most 2 SQL queries, got {len(queries)}\"\nE       AssertionError: Expected at most 2 SQL queries, got 5\nE       assert 5 <= 2\nE        +  where 5 = len(<django.test.utils.CaptureQueriesContext object at 0x74e6bbecda90>)\n\ntests/test_b1_stats.py:86: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b1_stats.py::test_course_summaries_use_distinct_tags_and_only_confirmed_enrollments\nFAILED tests/test_b1_stats.py::test_course_summaries_use_at_most_two_queries_regardless_of_course_count\n2 failed, 1 passed in 0.11s\n"
+    }
+  },
+  "rounds": [
+    {
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.086,
+        "returncode": 1,
+        "stderr": "",
+        "stdout": "I001 [*] Import block is un-sorted or un-formatted\n --> portal/b1_stats.py:1:1\n  |\n1 | / from typing import TypedDict\n2 | |\n3 | | from django.db.models import Count, Q\n4 | |\n5 | | from portal.models import Course\n  | |________________________________^\n6 |\n7 |   class CourseSummary(TypedDict):\n  |\nhelp: Organize imports\n  |\n6 |\n7 +\n8 | class CourseSummary(TypedDict):\n  |\n\nFound 1 error.\n[*] 1 fixable with `--fix`.\n"
+      },
+      "impl_files": [
+        "portal/b1_stats.py"
+      ],
+      "round": 1,
+      "started_at": "2026-12-15T23:44:13+00:00",
+      "t1": {
+        "duration_s": 21.697,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      }
+    },
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "315b16fbd00e79aa8a619a155bd76d2c92778af1",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.821,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....                                                                     [100%]\n4 passed in 0.09s\n"
+      },
+      "impl_files": [
+        "portal/b1_stats.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 2,
+      "started_at": "2026-12-15T23:44:35+00:00",
+      "t1": {
+        "duration_s": 26.761,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 100.071,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261215T234313Z_b1-deepseek_b65dfa",
+  "spec_path": "/workspace/projects/django52-bench/specs/b1-deepseek.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-15T23:43:13+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b1-deepseek",
+  "tree_sha": "315b16fbd00e79aa8a619a155bd76d2c92778af1",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261215T234313Z_b1-deepseek_b65dfa"
+}

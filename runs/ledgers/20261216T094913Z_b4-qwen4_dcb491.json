@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T094913Z_b4-qwen4_dcb491",
+  "commit_sha": "a6468985b31e1e6755a45135a34f711e9a43124a",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T09:56:38+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 187.689,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b4_berlin_daily_enrollments.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b4_berlin_daily_enrollments.py",
+      "duration_s": 0.498,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FFF                                                                      [100%]\n=================================== FAILURES ===================================\n____ test_confirmed_enrollments_for_organization_in_berlin_day_are_ordered _____\n\nenrollment_factory = <tests.test_b4_berlin_daily_enrollments.EnrollmentFactory object at 0x7e0aa29ba510>\n\n    def test_confirmed_enrollments_for_organization_in_berlin_day_are_ordered(\n        enrollment_factory: EnrollmentFactory,\n    ) -> None:\n        organization = Organization.objects.create(name=\"Target organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n        course = Course.objects.create(organization=organization, title=\"Target course\")\n        other_course = Course.objects.create(organization=other_organization, title=\"Other course\")\n        target_day = date(2026, 1, 15)\n    \n        # Deliberately create these out of chronological order. The two noon records\n        # also verify that id is the deterministic tie-breaker.\n        last = enrollment_factory.create(\n            course,\n            datetime(2026, 1, 15, 23, 59, 59, 999999, tzinfo=BERLIN),\n        )\n        noon = datetime(2026, 1, 15, 12, 0, tzinfo=BERLIN)\n        noon_lower_id = enrollment_factory.create(course, noon)\n        noon_higher_id = enrollment_factory.create(course, noon)\n        first = enrollment_factory.create(course, datetime(2026, 1, 15, 0, 0, tzinfo=BERLIN))\n        expected = [first, noon_lower_id, noon_higher_id, last]\n    \n        enrollment_factory.create(course, noon, status=Enrollment.STATUS_CANCELLED)\n        enrollment_factory.create(other_course, noon)\n        enrollment_factory.create(course, datetime(2026, 1, 14, 23, 59, 59, 999999, tzinfo=BERLIN))\n        enrollment_factory.create(course, datetime(2026, 1, 16, 0, 0, tzinfo=BERLIN))\n    \n        result = get_berlin_daily_enrollments(organization.id, target_day)\n    \n        assert isinstance(result, QuerySet)\n>       assert list(result) == _ordered(expected)\nE       assert [<Enrollment:...t object (5)>] == [<Enrollment:...t object (1)>]\nE         \nE         At index 0 diff: <Enrollment: Enrollment object (1)> != <Enrollment: Enrollment object (4)>\nE         Left contains one more item: <Enrollment: Enrollment object (5)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:74: AssertionError\n_ test_dst_switch_day_uses_exact_berlin_midnight_boundaries[target_day0-included_local_times0-expected_duration0] _\n\nenrollment_factory = <tests.test_b4_berlin_daily_enrollments.EnrollmentFactory object at 0x7e0aa255d450>\ntarget_day = datetime.date(2026, 3, 29)\nincluded_local_times = [datetime.datetime(2026, 3, 29, 0, 0, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin')), datetime.datetime(2026, 3, 29, 1...y='Europe/Berlin')), datetime.datetime(2026, 3, 29, 23, 59, 59, 999999, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin'))]\nexpected_duration = datetime.timedelta(seconds=82800)\n\n    @pytest.mark.parametrize(\n        (\"target_day\", \"included_local_times\", \"expected_duration\"),\n        [\n            (\n                date(2026, 3, 29),\n                [\n                    datetime(2026, 3, 29, 0, 0, tzinfo=BERLIN),\n                    datetime(2026, 3, 29, 1, 59, 59, 999999, tzinfo=BERLIN),\n                    datetime(2026, 3, 29, 3, 0, tzinfo=BERLIN),\n                    datetime(2026, 3, 29, 23, 59, 59, 999999, tzinfo=BERLIN),\n                ],\n                timedelta(hours=23),\n            ),\n            (\n                date(2026, 10, 25),\n                [\n                    datetime(2026, 10, 25, 0, 0, tzinfo=BERLIN),\n                    datetime(2026, 10, 25, 2, 30, tzinfo=BERLIN, fold=0),\n                    datetime(2026, 10, 25, 2, 30, tzinfo=BERLIN, fold=1),\n                    datetime(2026, 10, 25, 23, 59, 59, 999999, tzinfo=BERLIN),\n                ],\n                timedelta(hours=25),\n            ),\n        ],\n    )\n    def test_dst_switch_day_uses_exact_berlin_midnight_boundaries(\n        enrollment_factory: EnrollmentFactory,\n        target_day: date,\n        included_local_times: list[datetime],\n        expected_duration: timedelta,\n    ) -> None:\n        organization = Organization.objects.create(name=f\"Organization for {target_day}\")\n        course = Course.objects.create(organization=organization, title=\"DST course\")\n        start = datetime.combine(target_day, time.min, tzinfo=BERLIN)\n        next_start = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN)\n        actual_duration = next_start.astimezone(timezone.utc) - start.astimezone(timezone.utc)\n        assert actual_duration == expected_duration\n    \n        enrollment_factory.create(course, start - timedelta(microseconds=1))\n        expected = [enrollment_factory.create(course, created_at) for created_at in included_local_times]\n        enrollment_factory.create(course, next_start)\n        enrollment_factory.create(course, included_local_times[0], status=Enrollment.STATUS_CANCELLED)\n    \n        result = get_berlin_daily_enrollments(organization.id, target_day)\n    \n        assert isinstance(result, QuerySet)\n>       assert list(result) == _ordered(expected)\nE       assert [<Enrollment:...t object (7)>] == [<Enrollment:...t object (5)>]\nE         \nE         Left contains one more item: <Enrollment: Enrollment object (7)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:123: AssertionError\n_ test_dst_switch_day_uses_exact_berlin_midnight_boundaries[target_day1-included_local_times1-expected_duration1] _\n\nenrollment_factory = <tests.test_b4_berlin_daily_enrollments.EnrollmentFactory object at 0x7e0aa255ee90>\ntarget_day = datetime.date(2026, 10, 25)\nincluded_local_times = [datetime.datetime(2026, 10, 25, 0, 0, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin')), datetime.datetime(2026, 10, 25,...='Europe/Berlin')), datetime.datetime(2026, 10, 25, 23, 59, 59, 999999, tzinfo=zoneinfo.ZoneInfo(key='Europe/Berlin'))]\nexpected_duration = datetime.timedelta(days=1, seconds=3600)\n\n    @pytest.mark.parametrize(\n        (\"target_day\", \"included_local_times\", \"expected_duration\"),\n        [\n            (\n                date(2026, 3, 29),\n                [\n                    datetime(2026, 3, 29, 0, 0, tzinfo=BERLIN),\n                    datetime(2026, 3, 29, 1, 59, 59, 999999, tzinfo=BERLIN),\n                    datetime(2026, 3, 29, 3, 0, tzinfo=BERLIN),\n                    datetime(2026, 3, 29, 23, 59, 59, 999999, tzinfo=BERLIN),\n                ],\n                timedelta(hours=23),\n            ),\n            (\n                date(2026, 10, 25),\n                [\n                    datetime(2026, 10, 25, 0, 0, tzinfo=BERLIN),\n                    datetime(2026, 10, 25, 2, 30, tzinfo=BERLIN, fold=0),\n                    datetime(2026, 10, 25, 2, 30, tzinfo=BERLIN, fold=1),\n                    datetime(2026, 10, 25, 23, 59, 59, 999999, tzinfo=BERLIN),\n                ],\n                timedelta(hours=25),\n            ),\n        ],\n    )\n    def test_dst_switch_day_uses_exact_berlin_midnight_boundaries(\n        enrollment_factory: EnrollmentFactory,\n        target_day: date,\n        included_local_times: list[datetime],\n        expected_duration: timedelta,\n    ) -> None:\n        organization = Organization.objects.create(name=f\"Organization for {target_day}\")\n        course = Course.objects.create(organization=organization, title=\"DST course\")\n        start = datetime.combine(target_day, time.min, tzinfo=BERLIN)\n        next_start = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN)\n        actual_duration = next_start.astimezone(timezone.utc) - start.astimezone(timezone.utc)\n        assert actual_duration == expected_duration\n    \n        enrollment_factory.create(course, start - timedelta(microseconds=1))\n        expected = [enrollment_factory.create(course, created_at) for created_at in included_local_times]\n        enrollment_factory.create(course, next_start)\n        enrollment_factory.create(course, included_local_times[0], status=Enrollment.STATUS_CANCELLED)\n    \n        result = get_berlin_daily_enrollments(organization.id, target_day)\n    \n        assert isinstance(result, QuerySet)\n>       assert list(result) == _ordered(expected)\nE       assert [<Enrollment:...t object (7)>] == [<Enrollment:...t object (5)>]\nE         \nE         Left contains one more item: <Enrollment: Enrollment object (7)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:123: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_confirmed_enrollments_for_organization_in_berlin_day_are_ordered\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_dst_switch_day_uses_exact_berlin_midnight_boundaries[target_day0-included_local_times0-expected_duration0]\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_dst_switch_day_uses_exact_berlin_midnight_boundaries[target_day1-included_local_times1-expected_duration1]\n3 failed in 0.11s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "da32581a8472d83fd1946cbac652feb46ef93a09",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.832,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....                                                                     [100%]\n4 passed in 0.10s\n"
+      },
+      "impl_files": [
+        "portal/b4_reporting.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T09:52:21+00:00",
+      "t1": {
+        "duration_s": 98.161,
+        "profile": "code-implementierer-qwen4",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 157.902,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T094913Z_b4-qwen4_dcb491",
+  "spec_path": "/workspace/projects/django52-bench/specs/b4-qwen4.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T09:49:13+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b4-qwen4",
+  "tree_sha": "da32581a8472d83fd1946cbac652feb46ef93a09",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T094913Z_b4-qwen4_dcb491"
+}

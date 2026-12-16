@@ -1,0 +1,37 @@
+diff --git a/portal/b4_reporting.py b/portal/b4_reporting.py
+index d941003..28b2137 100644
+--- a/portal/b4_reporting.py
++++ b/portal/b4_reporting.py
+@@ -1,18 +1,25 @@
+ from __future__ import annotations
+ 
+-from datetime import date
++from datetime import date, datetime, time, timedelta
++from zoneinfo import ZoneInfo
+ 
+ from django.db.models import QuerySet
+ 
+ from portal.models import Enrollment
+ 
++BERLIN_TZ = ZoneInfo("Europe/Berlin")
++
+ 
+ def get_berlin_daily_enrollments(organization_id: int, target_day: date) -> QuerySet:
+-    # BUG: UTC year/month/day filter ignores Europe/Berlin local midnight across DST switches
+-    # and forgets to filter only STATUS_CONFIRMED ordered by ('created_at', 'id').
++    # Local Berlin midnight boundaries resolved via ZoneInfo so DST transition days
++    # (23h end of March, 25h end of October) are handled exactly, not with fixed 24h offsets.
++    start_local = datetime.combine(target_day, time.min, tzinfo=BERLIN_TZ)
++    end_local = datetime.combine(
++        target_day + timedelta(days=1), time.min, tzinfo=BERLIN_TZ
++    )
+     return Enrollment.objects.filter(
+         course__organization_id=organization_id,
+-        created_at__year=target_day.year,
+-        created_at__month=target_day.month,
+-        created_at__day=target_day.day,
+-    )
++        status=Enrollment.STATUS_CONFIRMED,
++        created_at__gte=start_local,
++        created_at__lt=end_local,
++    ).order_by("created_at", "id")

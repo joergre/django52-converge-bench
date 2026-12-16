@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T212452Z_b4-m4rev_fc1da4",
+  "commit_sha": "c5374dec5668320f0ad2e0a02fa4c58892094329",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T21:30:25+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 139.833,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b4_berlin_daily_enrollments.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b4_berlin_daily_enrollments.py",
+      "duration_s": 0.476,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FF                                                                       [100%]\n=================================== FAILURES ===================================\n_ test_daily_enrollments_use_exact_berlin_boundaries[spring-forward-23-hours] __\n\ntarget_day = datetime.date(2026, 3, 29)\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\n        \"target_day\",\n        [date(2026, 3, 29), date(2026, 10, 25)],\n        ids=[\"spring-forward-23-hours\", \"fall-back-25-hours\"],\n    )\n    def test_daily_enrollments_use_exact_berlin_boundaries(target_day: date) -> None:\n        organization = Organization.objects.create(name=\"Target organization\")\n        course = Course.objects.create(organization=organization, title=\"Target course\")\n        other_course = Course.objects.create(\n            organization=Organization.objects.create(name=\"Other organization\"),\n            title=\"Other course\",\n        )\n    \n        local_start = datetime.combine(target_day, time.min, tzinfo=BERLIN)\n        local_end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN)\n        local_noon = local_start + timedelta(hours=12)\n    \n        # Create out of chronological order so database/insertion order cannot pass accidentally.\n        last_included = create_enrollment(\n            course, \"last-included\", local_end - timedelta(microseconds=1)\n        )\n        create_enrollment(course, \"excluded-at-end\", local_end)\n        create_enrollment(\n            course, \"excluded-before-start\", local_start - timedelta(microseconds=1)\n        )\n        first_at_noon = create_enrollment(course, \"first-at-noon\", local_noon)\n        second_at_noon = create_enrollment(course, \"second-at-noon\", local_noon)\n        create_enrollment(\n            course,\n            \"cancelled\",\n            local_noon,\n            status=Enrollment.STATUS_CANCELLED,\n        )\n        create_enrollment(other_course, \"other-organization\", local_noon)\n        first_included = create_enrollment(course, \"first-included\", local_start)\n    \n        # Berlin filtering must not depend on the process's active display timezone.\n        with django_timezone.override(\"UTC\"):\n            result = get_berlin_daily_enrollments(organization.id, target_day)\n            actual = list(result)\n    \n        assert isinstance(result, QuerySet)\n>       assert actual == sorted(\n            [first_included, first_at_noon, second_at_noon, last_included],\n            key=lambda enrollment: (enrollment.created_at, enrollment.id),\n        )\nE       assert [<Enrollment:...t object (6)>] == [<Enrollment:...t object (1)>]\nE         \nE         At index 0 diff: <Enrollment: Enrollment object (1)> != <Enrollment: Enrollment object (8)>\nE         Left contains one more item: <Enrollment: Enrollment object (6)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:74: AssertionError\n____ test_daily_enrollments_use_exact_berlin_boundaries[fall-back-25-hours] ____\n\ntarget_day = datetime.date(2026, 10, 25)\n\n    @pytest.mark.django_db\n    @pytest.mark.parametrize(\n        \"target_day\",\n        [date(2026, 3, 29), date(2026, 10, 25)],\n        ids=[\"spring-forward-23-hours\", \"fall-back-25-hours\"],\n    )\n    def test_daily_enrollments_use_exact_berlin_boundaries(target_day: date) -> None:\n        organization = Organization.objects.create(name=\"Target organization\")\n        course = Course.objects.create(organization=organization, title=\"Target course\")\n        other_course = Course.objects.create(\n            organization=Organization.objects.create(name=\"Other organization\"),\n            title=\"Other course\",\n        )\n    \n        local_start = datetime.combine(target_day, time.min, tzinfo=BERLIN)\n        local_end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN)\n        local_noon = local_start + timedelta(hours=12)\n    \n        # Create out of chronological order so database/insertion order cannot pass accidentally.\n        last_included = create_enrollment(\n            course, \"last-included\", local_end - timedelta(microseconds=1)\n        )\n        create_enrollment(course, \"excluded-at-end\", local_end)\n        create_enrollment(\n            course, \"excluded-before-start\", local_start - timedelta(microseconds=1)\n        )\n        first_at_noon = create_enrollment(course, \"first-at-noon\", local_noon)\n        second_at_noon = create_enrollment(course, \"second-at-noon\", local_noon)\n        create_enrollment(\n            course,\n            \"cancelled\",\n            local_noon,\n            status=Enrollment.STATUS_CANCELLED,\n        )\n        create_enrollment(other_course, \"other-organization\", local_noon)\n        first_included = create_enrollment(course, \"first-included\", local_start)\n    \n        # Berlin filtering must not depend on the process's active display timezone.\n        with django_timezone.override(\"UTC\"):\n            result = get_berlin_daily_enrollments(organization.id, target_day)\n            actual = list(result)\n    \n        assert isinstance(result, QuerySet)\n>       assert actual == sorted(\n            [first_included, first_at_noon, second_at_noon, last_included],\n            key=lambda enrollment: (enrollment.created_at, enrollment.id),\n        )\nE       assert [<Enrollment:...t object (6)>] == [<Enrollment:...t object (1)>]\nE         \nE         At index 0 diff: <Enrollment: Enrollment object (1)> != <Enrollment: Enrollment object (8)>\nE         Left contains one more item: <Enrollment: Enrollment object (6)>\nE         Use -v to get more diff\n\ntests/test_b4_berlin_daily_enrollments.py:74: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_daily_enrollments_use_exact_berlin_boundaries[spring-forward-23-hours]\nFAILED tests/test_b4_berlin_daily_enrollments.py::test_daily_enrollments_use_exact_berlin_boundaries[fall-back-25-hours]\n2 failed in 0.11s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "cd901be37294bb73b3d802b811c367660f95cd42",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.82,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n...                                                                      [100%]\n3 passed in 0.09s\n"
+      },
+      "impl_files": [
+        "portal/b4_reporting.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T21:27:12+00:00",
+      "t1": {
+        "duration_s": 22.192,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 169.969,
+        "profile": "code-reviewer-m4",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T212452Z_b4-m4rev_fc1da4",
+  "spec_path": "/workspace/projects/django52-bench/specs/b4-m4rev.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T21:24:52+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b4-m4rev",
+  "tree_sha": "cd901be37294bb73b3d802b811c367660f95cd42",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T212452Z_b4-m4rev_fc1da4"
+}

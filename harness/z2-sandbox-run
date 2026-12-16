@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 3 ]]; then
+  echo "Usage: sudo /usr/local/bin/z2-sandbox-run <worktree_dir> <venv_name> <command...>" >&2
+  exit 2
+fi
+
+SRC_DIR="$(realpath -e "$1")"
+VENV_NAME="$2"
+shift 2
+CMD_STR="$*"
+
+if [[ "$SRC_DIR" != /workspace/projects/* && "$SRC_DIR" != /home/benchuser/Agenten/* && "$SRC_DIR" != /tmp/codebox-selftest.* ]]; then
+  echo "[z2-sandbox] Verweigert: Quellpfad ausserhalb freigegebener Arbeitsverzeichnisse: $SRC_DIR" >&2
+  exit 2
+fi
+
+if [[ ! "$VENV_NAME" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+  echo "[z2-sandbox] Ungueltiger Venv-Name: $VENV_NAME" >&2
+  exit 2
+fi
+
+VENV_PATH="/opt/codebox/venvs/${VENV_NAME}"
+if [[ ! -x "${VENV_PATH}/bin/python" ]]; then
+  echo "[z2-sandbox] Venv existiert nicht: $VENV_PATH" >&2
+  exit 2
+fi
+
+RUN_DIR="$(mktemp -d /var/lib/codebox/runs/run.XXXXXXXXXX)"
+cleanup() {
+  chmod -R u+rwX "$RUN_DIR" 2>/dev/null || true
+  rm -rf "$RUN_DIR"
+}
+trap cleanup EXIT
+
+mkdir -p "${RUN_DIR}/work"
+
+rsync -a --delete   --exclude='.git'   --exclude='.venv'   --exclude='venv'   --exclude='__pycache__'   --exclude='.pytest_cache'   --exclude='.mypy_cache'   --exclude='.ruff_cache'   --chown=codebox:codebox   "${SRC_DIR}/" "${RUN_DIR}/work/"
+
+chown codebox:codebox "$RUN_DIR" "${RUN_DIR}/work"
+chmod 0700 "$RUN_DIR" "${RUN_DIR}/work"
+
+timeout --kill-after=10s 180s runuser -u codebox -- bwrap   --unshare-all   --die-with-parent   --new-session   --ro-bind /usr /usr   --ro-bind /bin /bin   --ro-bind /lib /lib   --ro-bind-try /lib64 /lib64   --ro-bind /etc/alternatives /etc/alternatives   --ro-bind /etc/ld.so.cache /etc/ld.so.cache   --ro-bind "${VENV_PATH}" "${VENV_PATH}"   --ro-bind "${VENV_PATH}" /opt/venv   --proc /proc   --dev /dev   --tmpfs /tmp   --tmpfs /run   --bind "${RUN_DIR}/work" /workspace   --chdir /workspace   --clearenv   --setenv PATH "${VENV_PATH}/bin:/opt/venv/bin:/usr/bin:/bin"   --setenv VIRTUAL_ENV "${VENV_PATH}"   --setenv HOME "/tmp"   --setenv PYTHONDONTWRITEBYTECODE "1"   --setenv PYTHONUNBUFFERED "1"   --setenv PYTHONUTF8 "1"   /bin/bash -lc "$CMD_STR"

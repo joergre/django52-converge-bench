@@ -1,0 +1,12 @@
+{
+  "run_id": "20261215T234825Z_b1-deepseek_760ca4",
+  "ticket_id": "b1-deepseek",
+  "status": "VERIFIED",
+  "tree_sha": "31b923620d6d66ca6c873e92c1c386e5a1466213",
+  "ticket_prefix": "b1",
+  "ref": "de1e17e027179c5b760d94fdffffa67e89f253d7",
+  "holdout_passed": true,
+  "returncode": 0,
+  "stdout": ".                                                                        [100%]\n1 passed in 0.09s\n",
+  "stderr": ""
+}

@@ -1,0 +1,142 @@
+diff --git a/portal/b4_reporting.py b/portal/b4_reporting.py
+index d941003..b4703f8 100644
+--- a/portal/b4_reporting.py
++++ b/portal/b4_reporting.py
+@@ -1,18 +1,21 @@
+ from __future__ import annotations
+ 
+-from datetime import date
++from datetime import date, datetime, time, timedelta
++from zoneinfo import ZoneInfo
+ 
+ from django.db.models import QuerySet
+ 
+ from portal.models import Enrollment
+ 
++BERLIN = ZoneInfo("Europe/Berlin")
++
+ 
+ def get_berlin_daily_enrollments(organization_id: int, target_day: date) -> QuerySet:
+-    # BUG: UTC year/month/day filter ignores Europe/Berlin local midnight across DST switches
+-    # and forgets to filter only STATUS_CONFIRMED ordered by ('created_at', 'id').
++    start = datetime.combine(target_day, time.min, tzinfo=BERLIN)
++    end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=BERLIN)
+     return Enrollment.objects.filter(
+         course__organization_id=organization_id,
+-        created_at__year=target_day.year,
+-        created_at__month=target_day.month,
+-        created_at__day=target_day.day,
+-    )
++        status=Enrollment.STATUS_CONFIRMED,
++        created_at__gte=start,
++        created_at__lt=end,
++    ).order_by("created_at", "id")
+diff --git a/tests/test_b4_berlin_daily_enrollments.py b/tests/test_b4_berlin_daily_enrollments.py
+new file mode 100644
+index 0000000..d48773e
+--- /dev/null
++++ b/tests/test_b4_berlin_daily_enrollments.py
+@@ -0,0 +1,103 @@
++from datetime import date, datetime, time, timedelta
++from zoneinfo import ZoneInfo
++
++import pytest
++from django.contrib.auth import get_user_model
++from django.db.models import QuerySet
++
++from portal.b4_reporting import get_berlin_daily_enrollments
++from portal.models import Course, Enrollment, Organization
++
++BERLIN = ZoneInfo("Europe/Berlin")
++UTC = ZoneInfo("UTC")
++
++
++def berlin_datetime(day: date, hour: int = 0, minute: int = 0, *, fold: int = 0) -> datetime:
++    return datetime.combine(day, time(hour=hour, minute=minute), tzinfo=BERLIN).replace(fold=fold)
++
++
++def create_enrollment(
++    course: Course,
++    username: str,
++    created_at: datetime,
++    status: str = Enrollment.STATUS_CONFIRMED,
++) -> Enrollment:
++    user = get_user_model().objects.create_user(username=username)
++    return Enrollment.objects.create(
++        course=course,
++        user=user,
++        status=status,
++        created_at=created_at.astimezone(UTC),
++    )
++
++
++@pytest.mark.django_db
++def test_filters_status_and_organization_and_orders_at_exact_berlin_boundaries() -> None:
++    organization = Organization.objects.create(name="Target organization")
++    course = Course.objects.create(organization=organization, title="Target course")
++    other_course = Course.objects.create(
++        organization=Organization.objects.create(name="Other organization"),
++        title="Other course",
++    )
++    target_day = date(2024, 1, 15)
++    start = berlin_datetime(target_day)
++    end = berlin_datetime(target_day + timedelta(days=1))
++    noon = berlin_datetime(target_day, 12)
++
++    late = create_enrollment(course, "late", berlin_datetime(target_day, 23))
++    at_start = create_enrollment(course, "at-start", start)
++    tie_first = create_enrollment(course, "tie-first", noon)
++    tie_second = create_enrollment(course, "tie-second", noon)
++    last_microsecond = create_enrollment(course, "last-microsecond", end - timedelta(microseconds=1))
++    create_enrollment(course, "cancelled", noon, status=Enrollment.STATUS_CANCELLED)
++    create_enrollment(other_course, "other-organization", noon)
++    create_enrollment(course, "before-start", start - timedelta(microseconds=1))
++    create_enrollment(course, "at-end", end)
++
++    result = get_berlin_daily_enrollments(organization.id, target_day)
++
++    assert isinstance(result, QuerySet)
++    expected = sorted(
++        [late, at_start, tie_first, tie_second, last_microsecond],
++        key=lambda enrollment: (enrollment.created_at, enrollment.id),
++    )
++    assert list(result) == expected
++
++
++@pytest.mark.django_db
++@pytest.mark.parametrize(
++    ("target_day", "local_times_inside"),
++    [
++        (
++            date(2024, 3, 31),
++            [berlin_datetime(date(2024, 3, 31), 1, 30), berlin_datetime(date(2024, 3, 31), 3, 30)],
++        ),
++        (
++            date(2024, 10, 27),
++            [
++                berlin_datetime(date(2024, 10, 27), 2, 30, fold=0),
++                berlin_datetime(date(2024, 10, 27), 2, 30, fold=1),
++            ],
++        ),
++    ],
++    ids=["23-hour-spring-day", "25-hour-autumn-day-with-both-folds"],
++)
++def test_uses_berlin_dst_transition_boundaries(target_day: date, local_times_inside: list[datetime]) -> None:
++    organization = Organization.objects.create(name=f"DST {target_day}")
++    course = Course.objects.create(organization=organization, title="DST course")
++    start = berlin_datetime(target_day)
++    end = berlin_datetime(target_day + timedelta(days=1))
++
++    inside = [create_enrollment(course, f"inside-{index}", value) for index, value in enumerate(local_times_inside)]
++    at_start = create_enrollment(course, "at-start", start)
++    last_microsecond = create_enrollment(course, "last-microsecond", end - timedelta(microseconds=1))
++    create_enrollment(course, "before-start", start - timedelta(microseconds=1))
++    create_enrollment(course, "at-end", end)
++
++    result = get_berlin_daily_enrollments(organization.id, target_day)
++
++    expected = sorted(
++        [*inside, at_start, last_microsecond],
++        key=lambda enrollment: (enrollment.created_at, enrollment.id),
++    )
++    assert list(result) == expected

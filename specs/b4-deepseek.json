@@ -1,0 +1,47 @@
+{
+  "ticket_id": "b4-deepseek",
+  "repo_dir": "/workspace/projects/django52-bench/repo",
+  "worktrees_root": "/workspace/projects/django52-bench/worktrees",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "venv_name": "django52",
+  "max_rounds": 3,
+  "profiles": {
+    "testautor": "code-testautor",
+    "implementierer": "code-implementierer",
+    "reviewer": "code-reviewer"
+  },
+  "hermes_cmd": [
+    "/usr/local/bin/z2-call-diss-hermes",
+    "{profile}",
+    "{prompt}"
+  ],
+  "paths": {
+    "new_test_glob": "tests/test_b4*.py",
+    "allowed_impl_globs": [
+      "portal/b4_reporting.py"
+    ],
+    "forbidden_globs": [
+      "SPEC.json",
+      "pyproject.toml",
+      "manage.py",
+      "bench_project/*",
+      "portal/models.py",
+      "portal/migrations/*",
+      "tests/*"
+    ]
+  },
+  "commands": {
+    "red_gate_cmd": "pytest -q {new_test_files}",
+    "d1_cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q"
+  },
+  "problem_statement": "get_berlin_daily_enrollments(organization_id: int, target_day: date) in portal/b4_reporting.py schneidet Tagesgrenzen fehlerhaft nach UTC-Kalenderfeldern statt nach lokaler Berliner Zeit (Europe/Berlin inkl. MESZ/MEZ-Zeitumstellung) und filtert nicht auf bestaetigte Buchungen.",
+  "acceptance_criteria": [
+    "Filtert exakt alle Enrollments mit status == 'confirmed' fuer Kurse der angegebenen organization_id, deren created_at in der Zeitzone Europe/Berlin auf target_day (00:00:00.000000 bis < 00:00:00 des Folgetages lokal in Berlin) faellt.",
+    "Behandelt Sommer-/Winterzeit-Umschalttage (23-Stunden-Tag Ende Maerz, 25-Stunden-Tag Ende Oktober) exakt ueber ZoneInfo('Europe/Berlin')-Grenzen statt fixer 24h-Offsets.",
+    "Gibt ein Django QuerySet der passenden Enrollment-Objekte sortiert nach ('created_at', 'id') aufsteigend zurueck."
+  ],
+  "non_goals": [
+    "Keine Aenderung an portal/models.py oder Datenbank-Migrationen.",
+    "Keine Aenderung von Funktionssignaturen oder bestehenden Modulnamen."
+  ]
+}

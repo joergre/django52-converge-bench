@@ -1,0 +1,35 @@
+diff --git a/portal/b2_views.py b/portal/b2_views.py
+index 958d3ba..cb90cf8 100644
+--- a/portal/b2_views.py
++++ b/portal/b2_views.py
+@@ -1,17 +1,26 @@
+ from django.contrib.auth.decorators import login_required
+-from django.http import HttpRequest, HttpResponse, JsonResponse
++from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+ from django.shortcuts import get_object_or_404
+ 
+-from portal.models import Document
++from portal.models import Document, Membership
+ 
+ 
+ @login_required
+ def export_document_view(request: HttpRequest, doc_id: int) -> HttpResponse:
+     if request.method != "GET":
+         return HttpResponse(status=405)
+-    # BUG: Missing active Membership check on doc.organization (must return 404 on foreign org)
+-    # and missing editor role check when doc.is_confidential is True (403 for same-org viewer).
+     doc = get_object_or_404(Document, pk=doc_id)
++    if not request.user.is_superuser:
++        # No active membership in the document's organization -> 404 (do not leak doc IDs).
++        membership = Membership.objects.filter(
++            user=request.user,
++            organization=doc.organization,
++            is_active=True,
++        ).first()
++        if membership is None:
++            raise Http404
++        if doc.is_confidential and membership.role != Membership.ROLE_EDITOR:
++            return HttpResponse(status=403)
+     return JsonResponse(
+         {
+             "id": doc.id,

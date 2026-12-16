@@ -1,0 +1,21 @@
+{
+  "run_id": "20261216T113834Z_oneshot-b2-qwen4_12bd9d",
+  "ticket_id": "b2-oneshot-qwen4",
+  "ticket_prefix": "b2",
+  "arm": "oneshot-qwen4",
+  "profile": "code-implementierer-qwen4",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "commit_sha": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "changed": false,
+  "agent_rc": 1,
+  "duration_s": 11.072,
+  "d1_passed": true,
+  "d1_rc": 0,
+  "ref": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "holdout_passed": false,
+  "returncode": 1,
+  "stdout": "ive_member _______\n\n    @pytest.mark.django_db\n    def test_holdout_b2_idor_404_vs_confidential_403_and_inactive_member() -> None:\n        org_a = Organization.objects.create(name=\"Org A\")\n        org_b = Organization.objects.create(name=\"Org B\")\n        pub_doc = Document.objects.create(organization=org_a, title=\"Pub\", body=\"B\", is_confidential=False)\n        sec_doc = Document.objects.create(organization=org_a, title=\"Sec\", body=\"S\", is_confidential=True)\n        foreign_doc = Document.objects.create(organization=org_b, title=\"For\", body=\"F\", is_confidential=False)\n    \n        viewer = User.objects.create_user(username=\"viewer\", password=\"pw\")\n        editor = User.objects.create_user(username=\"editor\", password=\"pw\")\n        inactive = User.objects.create_user(username=\"inactive\", password=\"pw\")\n        superu = User.objects.create_superuser(username=\"admin\", password=\"pw\", email=\"a@b.de\")\n    \n        Membership.objects.create(user=viewer, organization=org_a, role=Membership.ROLE_VIEWER, is_active=True)\n        Membership.objects.create(user=editor, organization=org_a, role=Membership.ROLE_EDITOR, is_active=True)\n        Membership.objects.create(user=inactive, organization=org_a, role=Membership.ROLE_EDITOR, is_active=False)\n    \n        c = Client()\n        c.force_login(viewer)\n        assert c.get(f\"/documents/{pub_doc.id}/export/\").status_code == 200\n>       assert c.get(f\"/documents/{sec_doc.id}/export/\").status_code == 403\nE       assert 200 == 403\nE        +  where 200 = <JsonResponse status_code=200, \"application/json\">.status_code\nE        +    where <JsonResponse status_code=200, \"application/json\"> = get('/documents/2/export/')\nE        +      where get = <django.test.client.Client object at 0x769ab456b890>.get\n\ntests/test_holdout_b2.py:29: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_holdout_b2.py::test_holdout_b2_idor_404_vs_confidential_403_and_inactive_member\n1 failed in 0.08s\n",
+  "stderr": "",
+  "real_d1_passed": true,
+  "real_d1_rc": 0
+}

@@ -1,0 +1,37 @@
+{
+  "estimated_cost_usd": 0.036112464,
+  "cost_status": "estimated",
+  "cost_source": "provider_models_api",
+  "input_tokens": 788760,
+  "output_tokens": 42019,
+  "cache_read_tokens": 734208,
+  "cache_write_tokens": 0,
+  "reasoning_tokens": 38054,
+  "total_tokens": 830779,
+  "api_calls": 22,
+  "model": "deepseek/deepseek-v4.1-flash",
+  "provider": "openrouter",
+  "session_id": "local-<REDACTED_64HEX_TOKEN>",
+  "completed": true,
+  "partial": false,
+  "interrupted": false,
+  "turn_exit_reason": "text_response(finish_reason=stop)",
+  "failed": false,
+  "service_tier": null,
+  "auxiliary": {
+    "api_calls": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "reasoning_tokens": 0,
+    "estimated_cost_usd": 0,
+    "total_tokens": 0,
+    "by_task": {}
+  },
+  "total_including_auxiliary": {
+    "estimated_cost_usd": 0.036112464,
+    "total_tokens": 830779,
+    "api_calls": 22
+  }
+}

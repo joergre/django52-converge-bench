@@ -1,0 +1,21 @@
+{
+  "run_id": "20261216T113854Z_oneshot-b4-qwen4_19f1e3",
+  "ticket_id": "b4-oneshot-qwen4",
+  "ticket_prefix": "b4",
+  "arm": "oneshot-qwen4",
+  "profile": "code-implementierer-qwen4",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "commit_sha": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "changed": false,
+  "agent_rc": 1,
+  "duration_s": 68.507,
+  "d1_passed": true,
+  "d1_rc": 0,
+  "ref": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "holdout_passed": false,
+  "returncode": 1,
+  "stdout": "F                                                                        [100%]\n=================================== FAILURES ===================================\n___________ test_holdout_b4_dst_spring_and_autumn_berlin_boundaries ____________\n\n    @pytest.mark.django_db\n    def test_holdout_b4_dst_spring_and_autumn_berlin_boundaries() -> None:\n        org = Organization.objects.create(name=\"Org\")\n        course = Course.objects.create(organization=org, title=\"TZ\")\n    \n        cases = [\n            (\"before_start\", datetime(2026, 3, 28, 22, 59, 59, tzinfo=timezone.utc), Enrollment.STATUS_CONFIRMED, False),\n            (\"exact_start\", datetime(2026, 3, 28, 23, 0, 0, tzinfo=timezone.utc), Enrollment.STATUS_CONFIRMED, True),\n            (\"late_evening_berlin\", datetime(2026, 3, 29, 21, 59, 59, tzinfo=timezone.utc), Enrollment.STATUS_CONFIRMED, True),\n            (\"cancelled_inside\", datetime(2026, 3, 29, 12, 0, 0, tzinfo=timezone.utc), Enrollment.STATUS_CANCELLED, False),\n            (\"next_day_berlin_still_29_utc\", datetime(2026, 3, 29, 22, 0, 0, tzinfo=timezone.utc), Enrollment.STATUS_CONFIRMED, False),\n        ]\n        expected_ids: list[int] = []\n        for name, ts, st, should_match in cases:\n            u = User.objects.create_user(username=name)\n            e = Enrollment.objects.create(course=course, user=u, status=st, created_at=ts)\n            if should_match:\n                expected_ids.append(e.id)\n    \n        qs = get_berlin_daily_enrollments(org.id, date(2026, 3, 29))\n>       assert [e.id for e in qs] == expected_ids\nE       assert [2, 3, 4] == [2, 3]\nE         \nE         Left contains one more item: 4\nE         Use -v to get more diff\n\ntests/test_holdout_b4.py:30: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_holdout_b4.py::test_holdout_b4_dst_spring_and_autumn_berlin_boundaries\n1 failed in 0.07s\n",
+  "stderr": "",
+  "real_d1_passed": true,
+  "real_d1_rc": 0
+}

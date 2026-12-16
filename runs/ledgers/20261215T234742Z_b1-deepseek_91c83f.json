@@ -1,0 +1,83 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261215T234742Z_b1-deepseek_91c83f",
+  "error": "Command '['/usr/local/bin/z2-call-diss-hermes', 'code-implementierer', 'Du bist T1 (Implementierer) im isolierten Worktree /workspace/projects/django52-bench/worktrees/20261215T234742Z_b1-deepseek_91c83f.\\nTicket: b1-deepseek\\nProblem: get_org_course_summaries(organization_id: int) in portal/b1_stats.py berechnet tag_count und confirmed_enrollment_count fehlerhaft (Kartesisches Produkt bei gleichzeitigem M2M- und FK-Join, zudem werden stornierte Enrollments mitgezaehlt) und verursacht pro Kurs eine N+1-Query auf Organization.\\nAkzeptanzkriterien:\\n- tag_count liefert die exakte Anzahl eindeutiger Tags je Kurs, auch wenn mehrere Enrollments existieren.\\n- confirmed_enrollment_count zaehlt ausschliesslich Enrollments mit status == \\'confirmed\\' ohne Mehrfachzaehlung durch Tags.\\n- Kurse ohne Tags oder ohne Enrollments liefern 0 (niemals None), sortiert nach course.id aufsteigend.\\n- Die gesamte Funktion fuehrt unabhaengig von der Kursanzahl maximal 2 SQL-Queries aus (kein N+1).\\n- Existiert die organization_id nicht oder hat sie keine Kurse, wird eine leere Liste [] zurueckgegeben.\\nNicht-Ziele:\\n- Keine Aenderung an portal/models.py oder Datenbank-Migrationen.\\n- Keine Aenderung von Funktionssignaturen oder bestehenden Modulnamen.\\nEingefrorene Regressionstests (READ-ONLY): [\\'tests/test_b1_stats.py\\']\\nErlaubte Edit-Pfade: [\\'portal/b1_stats.py\\']\\nGesperrte Pfade: [\\'SPEC.json\\', \\'pyproject.toml\\', \\'manage.py\\', \\'bench_project/*\\', \\'portal/models.py\\', \\'portal/migrations/*\\', \\'tests/*\\']\\n\\nBEFUNDE AUS VORRUNDE (zwingend beheben):\\n- [1-F1] tests/test_b1_stats.py:102 (medium): Fehlende Typannotation fuer den Fixture-Parameter django_assert_max_num_queries verletzt disallow_untyped_defs = true aus pyproject.toml und laesst mypy fehlschlagen.\\n  Repro-CMD: python -m mypy --cache-dir=/dev/null tests/test_b1_stats.py\\n  Output: portal/b1_stats.py:35: error: \"Course\" has no attribute \"id\"  [attr-defined]\\nportal/b1_stats.py:38: error: \"Course\" has no attribute \"tag_count\"  [attr-defined]\\nportal/b1_stats.py:39: error: \"Course\" has no attribute \"confirmed_enrollment_count\"  [attr-defined]\\ntests/test_b1_stats.py:68: error: \"Organization\" has no attribute \"id\"  [attr-defined]\\ntests/test_b1_stats.py:70: error: \"Course\" has no attribute \"id\"  [attr-defined]\\ntests/test_b1_stats.py:77: error: \"Course\" has no attribute \"id\"  [attr-defined]\\ntests/test_b1_stats.py:84: error: \"Course\" has no attribute \"id\"  [attr-defined]\\ntests/te\\n\\nHARTE REGELN:\\n1. Aendere ausschliesslich Dateien in den erlaubten Edit-Pfaden.\\n2. Rühre weder SPEC.json noch irgendeine Testdatei an.\\n3. Erfinde keine Anforderungen ausserhalb der Spezifikation.\\n']' timed out after 900 seconds",
+  "findings_ledger": [
+    {
+      "disposition": "accepted",
+      "file": "tests/test_b1_stats.py",
+      "finding_uid": "1-F1",
+      "line": 102,
+      "repro_cmd": "python -m mypy --cache-dir=/dev/null tests/test_b1_stats.py",
+      "round": 1,
+      "sandbox_output": "portal/b1_stats.py:35: error: \"Course\" has no attribute \"id\"  [attr-defined]\nportal/b1_stats.py:38: error: \"Course\" has no attribute \"tag_count\"  [attr-defined]\nportal/b1_stats.py:39: error: \"Course\" has no attribute \"confirmed_enrollment_count\"  [attr-defined]\ntests/test_b1_stats.py:68: error: \"Organization\" has no attribute \"id\"  [attr-defined]\ntests/test_b1_stats.py:70: error: \"Course\" has no attribute \"id\"  [attr-defined]\ntests/test_b1_stats.py:77: error: \"Course\" has no attribute \"id\"  [attr-defined]\ntests/test_b1_stats.py:84: error: \"Course\" has no attribute \"id\"  [attr-defined]\ntests/test_b1_stats.py:91: error: \"Course\" has no attribute \"id\"  [attr-defined]\ntests/test_b1_stats.py:101: error: Function is missing a type annotation for one or more parameters  [no-untyped-def]\ntests/test_b1_stats.py:110: error: \"Organization\" has no attribute \"id\"  [attr-defined]\ntests/test_b1_stats.py:119: error: \"Organization\" has no attribute \"id\"  [attr-defined]\ntests/test_b1_stats.py:120: error: \"Organization\" has no attribute \"id\"  [attr-defined]\nFound 12 errors in 2 files (checked 1 source file)",
+      "sandbox_rc": 1,
+      "severity": "medium",
+      "summary": "Fehlende Typannotation fuer den Fixture-Parameter django_assert_max_num_queries verletzt disallow_untyped_defs = true aus pyproject.toml und laesst mypy fehlschlagen."
+    }
+  ],
+  "finished_at": "2026-12-16T00:09:11+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 106.753,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b1_stats.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b1_stats.py",
+      "duration_s": 0.501,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FF.                                                                      [100%]\n=================================== FAILURES ===================================\n______ test_course_summaries_use_distinct_tags_and_confirmed_enrollments _______\n\n    @pytest.mark.django_db\n    def test_course_summaries_use_distinct_tags_and_confirmed_enrollments() -> None:\n        organization = Organization.objects.create(name=\"Requested organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n    \n        empty_course = Course.objects.create(organization=organization, title=\"No relations\")\n        untagged_course = Course.objects.create(organization=organization, title=\"Confirmed without tags\")\n        tagged_course = Course.objects.create(organization=organization, title=\"Multiple tags and enrollments\")\n        cancelled_course = Course.objects.create(organization=organization, title=\"Cancelled only\")\n        Course.objects.create(organization=other_organization, title=\"Must be excluded\")\n    \n        tags = Tag.objects.bulk_create([Tag(slug=\"django\"), Tag(slug=\"python\")])\n        tagged_course.tags.set(tags)\n        cancelled_course.tags.set([tags[0]])\n    \n        users = get_user_model().objects.bulk_create(\n            [\n                get_user_model()(username=\"confirmed-one\"),\n                get_user_model()(username=\"confirmed-two\"),\n                get_user_model()(username=\"cancelled\"),\n                get_user_model()(username=\"untagged-confirmed\"),\n            ]\n        )\n        created_at = timezone.now()\n        Enrollment.objects.bulk_create(\n            [\n                Enrollment(\n                    course=tagged_course,\n                    user=users[0],\n                    status=Enrollment.STATUS_CONFIRMED,\n                    created_at=created_at,\n                ),\n                Enrollment(\n                    course=tagged_course,\n                    user=users[1],\n                    status=Enrollment.STATUS_CONFIRMED,\n                    created_at=created_at,\n                ),\n                Enrollment(\n                    course=tagged_course,\n                    user=users[2],\n                    status=Enrollment.STATUS_CANCELLED,\n                    created_at=created_at,\n                ),\n                Enrollment(\n                    course=cancelled_course,\n                    user=users[2],\n                    status=Enrollment.STATUS_CANCELLED,\n                    created_at=created_at,\n                ),\n                Enrollment(\n                    course=untagged_course,\n                    user=users[3],\n                    status=Enrollment.STATUS_CONFIRMED,\n                    created_at=created_at,\n                ),\n            ]\n        )\n    \n>       assert get_org_course_summaries(organization.id) == [\n            {\n                \"course_id\": empty_course.id,\n                \"title\": \"No relations\",\n                \"org_name\": organization.name,\n                \"tag_count\": 0,\n                \"confirmed_enrollment_count\": 0,\n            },\n            {\n                \"course_id\": untagged_course.id,\n                \"title\": \"Confirmed without tags\",\n                \"org_name\": organization.name,\n                \"tag_count\": 0,\n                \"confirmed_enrollment_count\": 1,\n            },\n            {\n                \"course_id\": tagged_course.id,\n                \"title\": \"Multiple tags and enrollments\",\n                \"org_name\": organization.name,\n                \"tag_count\": 2,\n                \"confirmed_enrollment_count\": 2,\n            },\n            {\n                \"course_id\": cancelled_course.id,\n                \"title\": \"Cancelled only\",\n                \"org_name\": organization.name,\n                \"tag_count\": 1,\n                \"confirmed_enrollment_count\": 0,\n            },\n        ]\nE       AssertionError: assert [{'course_id'...unt': 1, ...}] == [{'course_id'...unt': 1, ...}]\nE         \nE         At index 2 diff: {'course_id': 3, 'title': 'Multiple tags and enrollments', 'org_name': 'Requested organization', 'tag_count': 6, 'confirmed_enrollment_count': 6} != {'course_id': 3, 'title': 'Multiple tags and enrollments', 'org_name': 'Requested organization', 'tag_count': 2, 'confirmed_enrollment_count': 2}\nE         Use -v to get more diff\n\ntests/test_b1_stats.py:68: AssertionError\n______ test_course_summaries_execute_at_most_two_queries_for_many_courses ______\n\ndjango_assert_max_num_queries = functools.partial(<function _assert_num_queries at 0x79ff4b5cb8a0>, <_pytest.config.Config object at 0x79ff4c209be0>, exact=False)\n\n    @pytest.mark.django_db\n    def test_course_summaries_execute_at_most_two_queries_for_many_courses(\n        django_assert_max_num_queries,\n    ) -> None:\n        organization = Organization.objects.create(name=\"Query budget\")\n        Course.objects.bulk_create(\n            [Course(organization=organization, title=f\"Course {number}\") for number in range(5)]\n        )\n    \n>       with django_assert_max_num_queries(2):\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\ntests/test_b1_stats.py:109: \n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n/usr/lib/python3.14/contextlib.py:148: in __exit__\n    next(self.gen)\n_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ \n\nconfig = <_pytest.config.Config object at 0x79ff4c209be0>, num = 2\nexact = False, connection = None, info = None, using = None\n\n    @contextmanager\n    def _assert_num_queries(\n        config: pytest.Config,\n        num: int,\n        exact: bool = True,\n        connection: Any | None = None,\n        info: str | None = None,\n        *,\n        using: str | None = None,\n    ) -> Generator[django.test.utils.CaptureQueriesContext]:\n        from django.db import connection as default_conn, connections\n        from django.test.utils import CaptureQueriesContext\n    \n        if connection and using:\n            raise ValueError('The \"connection\" and \"using\" parameter cannot be used together')\n    \n        if connection is not None:\n            conn = connection\n        elif using is not None:\n            conn = connections[using]\n        else:\n            conn = default_conn\n    \n        verbose = config.getoption(\"verbose\") > 0\n        with CaptureQueriesContext(conn) as context:\n            yield context\n            num_performed = len(context)\n            if exact:\n                failed = num != num_performed\n            else:\n                failed = num_performed > num\n            if failed:\n                msg = f\"Expected to perform {num} queries \"\n                if not exact:\n                    msg += \"or less \"\n                verb = \"was\" if num_performed == 1 else \"were\"\n                msg += f\"but {num_performed} {verb} done\"\n                if info:\n                    msg += f\"\\n{info}\"\n                if verbose:\n                    sqls = (q[\"sql\"] for q in context.captured_queries)\n                    msg += \"\\n\\nQueries:\\n========\\n\\n\" + \"\\n\\n\".join(sqls)\n                else:\n                    msg += \" (add -v option to show queries)\"\n>               pytest.fail(msg)\nE               Failed: Expected to perform 2 queries or less but 6 were done (add -v option to show queries)\n\n/opt/codebox/venvs/django52/lib/python3.14/site-packages/pytest_django/fixtures.py:727: Failed\n=========================== short test summary info ============================\nFAILED tests/test_b1_stats.py::test_course_summaries_use_distinct_tags_and_confirmed_enrollments\nFAILED tests/test_b1_stats.py::test_course_summaries_execute_at_most_two_queries_for_many_courses\n2 failed, 1 passed in 0.12s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 1,
+      "candidate_tree_sha": "261a738f68374eadfd6ee770f6fdae390961cc3f",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.832,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....                                                                     [100%]\n4 passed in 0.09s\n"
+      },
+      "impl_files": [
+        "portal/b1_stats.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-15T23:49:30+00:00",
+      "t1": {
+        "duration_s": 23.899,
+        "profile": "code-implementierer",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 255.17,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    },
+    {
+      "round": 2,
+      "started_at": "2026-12-15T23:54:11+00:00"
+    }
+  ],
+  "run_id": "20261215T234742Z_b1-deepseek_91c83f",
+  "spec_path": "/workspace/projects/django52-bench/specs/b1-deepseek.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-15T23:47:42+00:00",
+  "status": "FAILED",
+  "ticket_id": "b1-deepseek",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261215T234742Z_b1-deepseek_91c83f"
+}

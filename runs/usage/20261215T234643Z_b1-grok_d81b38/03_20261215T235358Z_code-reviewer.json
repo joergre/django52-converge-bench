@@ -1,0 +1,37 @@
+{
+  "estimated_cost_usd": 0.2058549,
+  "cost_status": "estimated",
+  "cost_source": "official_docs_snapshot",
+  "input_tokens": 72015,
+  "output_tokens": 14700,
+  "cache_read_tokens": 44829,
+  "cache_write_tokens": 0,
+  "reasoning_tokens": 13348,
+  "total_tokens": 86715,
+  "api_calls": 6,
+  "model": "gemini-4-carbon",
+  "provider": "google-ai-ultra",
+  "session_id": "local-<REDACTED_64HEX_TOKEN>",
+  "completed": true,
+  "partial": false,
+  "interrupted": false,
+  "turn_exit_reason": "text_response(finish_reason=stop)",
+  "failed": false,
+  "service_tier": null,
+  "auxiliary": {
+    "api_calls": 0,
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "cache_read_tokens": 0,
+    "cache_write_tokens": 0,
+    "reasoning_tokens": 0,
+    "estimated_cost_usd": 0,
+    "total_tokens": 0,
+    "by_task": {}
+  },
+  "total_including_auxiliary": {
+    "estimated_cost_usd": 0.2058549,
+    "total_tokens": 86715,
+    "api_calls": 6
+  }
+}

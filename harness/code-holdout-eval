@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import tempfile
+
+HOLDOUT_ROOT = pathlib.Path("/var/lib/code-converge/holdouts/django52-bench")
+LEDGER_DIR = pathlib.Path("/var/lib/code-converge/ledgers")
+EVAL_DIR = pathlib.Path("/var/lib/code-converge/holdout-results")
+DEFAULT_REPO = pathlib.Path("/workspace/projects/django52-bench/repo")
+
+
+def eval_ref(repo: pathlib.Path, ref: str, ticket_prefix: str) -> dict:
+    holdout_file = HOLDOUT_ROOT / f"test_holdout_{ticket_prefix}.py"
+    if not holdout_file.exists():
+        raise SystemExit(f"Holdout fehlt: {holdout_file}")
+
+    EVAL_DIR.mkdir(parents=True, exist_ok=True)
+    tmp_base = pathlib.Path(tempfile.mkdtemp(prefix="codebox-selftest.holdout.", dir="/tmp"))
+    try:
+        subprocess.run(
+            f"git -C {repo} archive {ref} | tar -x -C {tmp_base}",
+            shell=True,
+            check=True,
+        )
+        dst_test = tmp_base / "tests" / holdout_file.name
+        shutil.copyfile(holdout_file, dst_test)
+        os.chmod(dst_test, 0o644)
+        proc = subprocess.run(
+            [
+                "/usr/local/bin/z2-sandbox-run",
+                str(tmp_base),
+                "django52",
+                f"pytest -q tests/{holdout_file.name}",
+            ],
+            text=True,
+            capture_output=True,
+        )
+        return {
+            "ticket_prefix": ticket_prefix,
+            "ref": ref,
+            "holdout_passed": proc.returncode == 0,
+            "returncode": proc.returncode,
+            "stdout": proc.stdout[-2000:],
+            "stderr": proc.stderr[-2000:],
+        }
+    finally:
+        shutil.rmtree(tmp_base, ignore_errors=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ledger")
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("--verify-baseline-fails", action="store_true")
+    args = ap.parse_args()
+
+    if args.verify_baseline_fails:
+        for t in ("b1", "b2", "b3", "b4", "b5"):
+            res = eval_ref(DEFAULT_REPO, "HEAD", t)
+            print(f"[holdout-baseline] {t.upper()}: rc={res['returncode']}")
+        return
+
+    ledgers = [pathlib.Path(args.ledger)] if args.ledger else sorted(LEDGER_DIR.glob("*.json"))
+    for lp in ledgers:
+        d = json.loads(lp.read_text(encoding="utf-8"))
+        tid = str(d.get("ticket_id", ""))
+        prefix = tid.split("-")[0].lower()
+        if prefix not in {"b1", "b2", "b3", "b4", "b5"}:
+            continue
+        out_file = EVAL_DIR / lp.name
+        repo_path = pathlib.Path(
+            d.get("repo_dir") or (d.get("spec") or {}).get("repo_dir") or str(DEFAULT_REPO)
+        )
+        if d.get("status") != "VERIFIED" or not d.get("commit_sha"):
+            rec = {"run_id": d.get("run_id"), "ticket_id": tid, "status": d.get("status"), "holdout_passed": False}
+        else:
+            res = eval_ref(repo_path, d["commit_sha"], prefix)
+            rec = {"run_id": d["run_id"], "ticket_id": tid, "status": "VERIFIED", "tree_sha": d.get("tree_sha"), **res}
+        out_file.write_text(json.dumps(rec, indent=2) + "\n", encoding="utf-8")
+        print(f"[holdout] {d.get('run_id')} ({tid}): status={rec['status']} | holdout_passed={rec['holdout_passed']}")
+
+
+if __name__ == "__main__":
+    main()

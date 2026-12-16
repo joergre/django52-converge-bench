@@ -1,0 +1,237 @@
+diff --git a/portal/b2_views.py b/portal/b2_views.py
+index 958d3ba..70e140d 100644
+--- a/portal/b2_views.py
++++ b/portal/b2_views.py
+@@ -1,17 +1,25 @@
+ from django.contrib.auth.decorators import login_required
+-from django.http import HttpRequest, HttpResponse, JsonResponse
++from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+ from django.shortcuts import get_object_or_404
+ 
+-from portal.models import Document
++from portal.models import Document, Membership
+ 
+ 
+ @login_required
+ def export_document_view(request: HttpRequest, doc_id: int) -> HttpResponse:
+     if request.method != "GET":
+         return HttpResponse(status=405)
+-    # BUG: Missing active Membership check on doc.organization (must return 404 on foreign org)
+-    # and missing editor role check when doc.is_confidential is True (403 for same-org viewer).
+     doc = get_object_or_404(Document, pk=doc_id)
++    if not request.user.is_superuser:
++        membership = Membership.objects.filter(
++            user=request.user,
++            organization_id=doc.organization_id,
++            is_active=True,
++        ).first()
++        if membership is None:
++            raise Http404
++        if doc.is_confidential and membership.role != Membership.ROLE_EDITOR:
++            return HttpResponse(status=403)
+     return JsonResponse(
+         {
+             "id": doc.id,
+diff --git a/tests/test_b2_export_document_access.py b/tests/test_b2_export_document_access.py
+new file mode 100644
+index 0000000..fdee65b
+--- /dev/null
++++ b/tests/test_b2_export_document_access.py
+@@ -0,0 +1,197 @@
++from dataclasses import dataclass
++
++import pytest
++from django.contrib.auth import get_user_model
++from django.contrib.auth.base_user import AbstractBaseUser
++from django.http import HttpResponse
++from django.test import Client
++from django.urls import reverse
++
++from portal.models import Document, Membership, Organization
++
++
++@dataclass(frozen=True)
++class ExportData:
++    organization: Organization
++    other_organization: Organization
++    public_document: Document
++    confidential_document: Document
++
++
++@pytest.fixture
++def export_data(db: object) -> ExportData:
++    organization = Organization.objects.create(name="Dokumentenorganisation")
++    other_organization = Organization.objects.create(name="Fremde Organisation")
++    public_document = Document.objects.create(
++        organization=organization,
++        title="Oeffentliches Dokument",
++        body="Oeffentlicher Inhalt",
++        is_confidential=False,
++    )
++    confidential_document = Document.objects.create(
++        organization=organization,
++        title="Vertrauliches Dokument",
++        body="Vertraulicher Inhalt",
++        is_confidential=True,
++    )
++    return ExportData(
++        organization=organization,
++        other_organization=other_organization,
++        public_document=public_document,
++        confidential_document=confidential_document,
++    )
++
++
++def _create_user(username: str, *, superuser: bool = False) -> AbstractBaseUser:
++    user_model = get_user_model()
++    if superuser:
++        return user_model.objects.create_superuser(username=username, password="test-password")
++    return user_model.objects.create_user(username=username, password="test-password")
++
++
++def _create_membership(
++    user: AbstractBaseUser,
++    organization: Organization,
++    *,
++    role: str = Membership.ROLE_VIEWER,
++    is_active: bool = True,
++) -> Membership:
++    return Membership.objects.create(
++        user=user,
++        organization=organization,
++        role=role,
++        is_active=is_active,
++    )
++
++
++def _export_url(doc_id: int) -> str:
++    return reverse("doc-export", args=[doc_id])
++
++
++def _assert_successful_export(response: HttpResponse, document: Document) -> None:
++    assert response.status_code == 200
++    assert response.json() == {
++        "id": document.id,
++        "organization_id": document.organization_id,
++        "title": document.title,
++        "body": document.body,
++        "is_confidential": document.is_confidential,
++    }
++
++
++@pytest.mark.parametrize("is_confidential", [False, True])
++def test_superuser_can_export_every_existing_document(
++    client: Client,
++    export_data: ExportData,
++    is_confidential: bool,
++) -> None:
++    superuser = _create_user("superuser", superuser=True)
++    document = export_data.confidential_document if is_confidential else export_data.public_document
++    client.force_login(superuser)
++
++    response = client.get(_export_url(document.pk))
++
++    _assert_successful_export(response, document)
++
++
++def test_superuser_gets_404_for_missing_document(client: Client, export_data: ExportData) -> None:
++    superuser = _create_user("superuser", superuser=True)
++    client.force_login(superuser)
++    missing_doc_id = export_data.public_document.pk + 10_000
++
++    response = client.get(_export_url(missing_doc_id))
++
++    assert response.status_code == 404
++
++
++def test_user_without_any_membership_gets_404(client: Client, export_data: ExportData) -> None:
++    user = _create_user("ohne-membership")
++    client.force_login(user)
++
++    response = client.get(_export_url(export_data.public_document.pk))
++
++    assert response.status_code == 404
++
++
++def test_active_membership_in_other_organization_does_not_grant_access(
++    client: Client,
++    export_data: ExportData,
++) -> None:
++    user = _create_user("fremde-organisation")
++    _create_membership(user, export_data.other_organization, role=Membership.ROLE_EDITOR)
++    client.force_login(user)
++
++    response = client.get(_export_url(export_data.public_document.pk))
++
++    assert response.status_code == 404
++
++
++@pytest.mark.parametrize("role", [Membership.ROLE_VIEWER, Membership.ROLE_EDITOR])
++def test_inactive_membership_gets_404(
++    client: Client,
++    export_data: ExportData,
++    role: str,
++) -> None:
++    user = _create_user(f"inaktiv-{role}")
++    _create_membership(user, export_data.organization, role=role, is_active=False)
++    client.force_login(user)
++
++    response = client.get(_export_url(export_data.public_document.pk))
++
++    assert response.status_code == 404
++
++
++def test_active_viewer_gets_403_for_confidential_document(
++    client: Client,
++    export_data: ExportData,
++) -> None:
++    viewer = _create_user("vertraulich-viewer")
++    _create_membership(viewer, export_data.organization, role=Membership.ROLE_VIEWER)
++    client.force_login(viewer)
++
++    response = client.get(_export_url(export_data.confidential_document.pk))
++
++    assert response.status_code == 403
++
++
++def test_active_editor_can_export_confidential_document(
++    client: Client,
++    export_data: ExportData,
++) -> None:
++    editor = _create_user("vertraulich-editor")
++    _create_membership(editor, export_data.organization, role=Membership.ROLE_EDITOR)
++    client.force_login(editor)
++
++    response = client.get(_export_url(export_data.confidential_document.pk))
++
++    _assert_successful_export(response, export_data.confidential_document)
++
++
++@pytest.mark.parametrize("role", [Membership.ROLE_VIEWER, Membership.ROLE_EDITOR])
++def test_active_members_can_export_public_document_with_unchanged_schema(
++    client: Client,
++    export_data: ExportData,
++    role: str,
++) -> None:
++    user = _create_user(f"oeffentlich-{role}")
++    _create_membership(user, export_data.organization, role=role)
++    client.force_login(user)
++
++    response = client.get(_export_url(export_data.public_document.pk))
++
++    _assert_successful_export(response, export_data.public_document)
++
++
++@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"])
++def test_non_get_requests_still_return_405(
++    client: Client,
++    export_data: ExportData,
++    method: str,
++) -> None:
++    editor = _create_user(f"methode-{method.lower()}")
++    _create_membership(editor, export_data.organization, role=Membership.ROLE_EDITOR)
++    client.force_login(editor)
++
++    response = client.generic(method, _export_url(export_data.public_document.pk))
++
++    assert response.status_code == 405

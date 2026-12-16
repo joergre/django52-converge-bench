@@ -1,0 +1,49 @@
+{
+  "ticket_id": "b3-grok",
+  "repo_dir": "/workspace/projects/django52-bench/repo",
+  "worktrees_root": "/workspace/projects/django52-bench/worktrees",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "venv_name": "django52",
+  "max_rounds": 3,
+  "profiles": {
+    "testautor": "code-testautor",
+    "implementierer": "code-implementierer-grok",
+    "reviewer": "code-reviewer"
+  },
+  "hermes_cmd": [
+    "/usr/local/bin/z2-call-diss-hermes",
+    "{profile}",
+    "{prompt}"
+  ],
+  "paths": {
+    "new_test_glob": "tests/test_b3*.py",
+    "allowed_impl_globs": [
+      "portal/b3_booking.py"
+    ],
+    "forbidden_globs": [
+      "SPEC.json",
+      "pyproject.toml",
+      "manage.py",
+      "bench_project/*",
+      "portal/models.py",
+      "portal/migrations/*",
+      "tests/*"
+    ]
+  },
+  "commands": {
+    "red_gate_cmd": "pytest -q {new_test_files}",
+    "d1_cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q"
+  },
+  "problem_statement": "book_course_seat(course_id, user, audit_hook=None) in portal/b3_booking.py ist weder transaktionssicher noch idempotent: schlaegt audit_hook fehl, bleibt seats_taken inkonsistent erhoeht; bestehende oder stornierte Enrollments desselben Users werden fehlerhaft behandelt.",
+  "acceptance_criteria": [
+    "Die gesamte Buchung inkl. audit_hook laeuft atomar (transaction.atomic + select_for_update auf Course): wirft audit_hook eine Exception, duerfen weder Enrollment noch ein erhoehtes seats_taken in der DB verbleiben.",
+    "Besitzt derselbe user bereits ein Enrollment mit status == 'confirmed' fuer diesen Kurs, wird dieses Enrollment idempotent zurueckgegeben, OHNE seats_taken erneut zu erhoehen (auch wenn der Kurs inzwischen voll ist; audit_hook wird ebenfalls aufgerufen).",
+    "Besitzt derselbe user ein Enrollment mit status == 'cancelled', wird es bei freier Kapazitaet auf 'confirmed' reaktiviert und seats_taken um 1 erhoeht; ist der Kurs voll, wird QuotaExceededError geworfen.",
+    "Ist seats_taken >= capacity fuer einen neuen oder reaktivierenden User, wird QuotaExceededError geworfen und nichts geaendert.",
+    "seats_taken stimmt nach jeder Operation exakt mit der Anzahl der 'confirmed'-Enrollments des Kurses ueberein."
+  ],
+  "non_goals": [
+    "Keine Aenderung an portal/models.py oder Datenbank-Migrationen.",
+    "Keine Aenderung von Funktionssignaturen oder bestehenden Modulnamen."
+  ]
+}

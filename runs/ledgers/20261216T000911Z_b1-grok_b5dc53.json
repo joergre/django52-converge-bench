@@ -1,0 +1,67 @@
+{
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "branch": "converge/20261216T000911Z_b1-grok_b5dc53",
+  "commit_sha": "3e0d9d60a3a5cc420cd5a54ed01fee4a65167556",
+  "findings_ledger": [],
+  "finished_at": "2026-12-16T00:27:50+00:00",
+  "red_gate": {
+    "agent": {
+      "duration_s": 75.091,
+      "profile": "code-testautor",
+      "returncode": 0,
+      "role": "testautor",
+      "stderr": ""
+    },
+    "new_test_files": [
+      "tests/test_b1_stats.py"
+    ],
+    "sandbox": {
+      "cmd": "pytest -q tests/test_b1_stats.py",
+      "duration_s": 0.486,
+      "returncode": 1,
+      "stderr": "",
+      "stdout": "FF.                                                                      [100%]\n=================================== FAILURES ===================================\n____ test_counts_are_distinct_confirmed_and_zero_with_courses_ordered_by_id ____\n\n    def test_counts_are_distinct_confirmed_and_zero_with_courses_ordered_by_id() -> None:\n        organization = Organization.objects.create(name=\"Requested organization\")\n        other_organization = Organization.objects.create(name=\"Other organization\")\n    \n        course_with_both = Course.objects.create(organization=organization, title=\"Both relations\")\n        course_without_tags = Course.objects.create(organization=organization, title=\"No tags\")\n        course_without_enrollments = Course.objects.create(organization=organization, title=\"No enrollments\")\n        empty_course = Course.objects.create(organization=organization, title=\"Empty\")\n        other_course = Course.objects.create(organization=other_organization, title=\"Must be excluded\")\n    \n        first_tag = Tag.objects.create(slug=\"first\")\n        second_tag = Tag.objects.create(slug=\"second\")\n        course_with_both.tags.add(first_tag, second_tag)\n        course_without_enrollments.tags.add(first_tag)\n        other_course.tags.add(first_tag, second_tag)\n    \n        create_enrollment(course_with_both, \"confirmed-one\", Enrollment.STATUS_CONFIRMED)\n        create_enrollment(course_with_both, \"confirmed-two\", Enrollment.STATUS_CONFIRMED)\n        create_enrollment(course_with_both, \"cancelled\", Enrollment.STATUS_CANCELLED)\n        create_enrollment(course_without_tags, \"untagged-confirmed\", Enrollment.STATUS_CONFIRMED)\n        create_enrollment(other_course, \"other-confirmed\", Enrollment.STATUS_CONFIRMED)\n    \n        summaries = get_org_course_summaries(organization.id)\n    \n        expected_courses = sorted(\n            [course_with_both, course_without_tags, course_without_enrollments, empty_course],\n            key=lambda course: course.id,\n        )\n        expected_counts = {\n            course_with_both.id: (2, 2),\n            course_without_tags.id: (0, 1),\n            course_without_enrollments.id: (1, 0),\n            empty_course.id: (0, 0),\n        }\n>       assert summaries == [\n            {\n                \"course_id\": course.id,\n                \"title\": course.title,\n                \"org_name\": organization.name,\n                \"tag_count\": expected_counts[course.id][0],\n                \"confirmed_enrollment_count\": expected_counts[course.id][1],\n            }\n            for course in expected_courses\n        ]\nE       AssertionError: assert [{'course_id'...unt': 0, ...}] == [{'course_id'...unt': 0, ...}]\nE         \nE         At index 0 diff: {'course_id': 1, 'title': 'Both relations', 'org_name': 'Requested organization', 'tag_count': 6, 'confirmed_enrollment_count': 6} != {'course_id': 1, 'title': 'Both relations', 'org_name': 'Requested organization', 'tag_count': 2, 'confirmed_enrollment_count': 2}\nE         Use -v to get more diff\n\ntests/test_b1_stats.py:57: AssertionError\n______________ test_query_budget_does_not_grow_with_course_count _______________\n\n    def test_query_budget_does_not_grow_with_course_count() -> None:\n        organization = Organization.objects.create(name=\"Query budget\")\n        courses = [Course.objects.create(organization=organization, title=f\"Course {index}\") for index in range(5)]\n    \n        with CaptureQueriesContext(connection) as queries:\n            summaries = get_org_course_summaries(organization.id)\n    \n>       assert len(queries) <= 2, f\"Expected at most 2 SQL queries, got {len(queries)}\"\nE       AssertionError: Expected at most 2 SQL queries, got 6\nE       assert 6 <= 2\nE        +  where 6 = len(<django.test.utils.CaptureQueriesContext object at 0x743593dfdd30>)\n\ntests/test_b1_stats.py:76: AssertionError\n=========================== short test summary info ============================\nFAILED tests/test_b1_stats.py::test_counts_are_distinct_confirmed_and_zero_with_courses_ordered_by_id\nFAILED tests/test_b1_stats.py::test_query_budget_does_not_grow_with_course_count\n2 failed, 1 passed in 0.11s\n"
+    }
+  },
+  "rounds": [
+    {
+      "accepted_findings_count": 0,
+      "candidate_tree_sha": "d8c86c1d700e4b12f46f7b4b2d843786d4912059",
+      "d1": {
+        "cmd": "ruff check . && python manage.py check && python manage.py makemigrations --check --dry-run && pytest -q",
+        "duration_s": 0.825,
+        "returncode": 0,
+        "stderr": "",
+        "stdout": "All checks passed!\nSystem check identified no issues (0 silenced).\nNo changes detected\n....                                                                     [100%]\n4 passed in 0.09s\n"
+      },
+      "impl_files": [
+        "portal/b1_stats.py"
+      ],
+      "refuted_findings_count": 0,
+      "round": 1,
+      "started_at": "2026-12-16T00:10:27+00:00",
+      "t1": {
+        "duration_s": 875.904,
+        "profile": "code-implementierer-grok",
+        "returncode": 0,
+        "role": "implementierer",
+        "stderr": ""
+      },
+      "t2_meta": {
+        "duration_s": 166.378,
+        "profile": "code-reviewer",
+        "returncode": 0,
+        "role": "reviewer",
+        "stderr": ""
+      }
+    }
+  ],
+  "run_id": "20261216T000911Z_b1-grok_b5dc53",
+  "spec_path": "/workspace/projects/django52-bench/specs/b1-grok.json",
+  "spec_sha256": "<REDACTED_64HEX_TOKEN>",
+  "started_at": "2026-12-16T00:09:11+00:00",
+  "status": "VERIFIED",
+  "ticket_id": "b1-grok",
+  "tree_sha": "d8c86c1d700e4b12f46f7b4b2d843786d4912059",
+  "worktree": "/workspace/projects/django52-bench/worktrees/20261216T000911Z_b1-grok_b5dc53"
+}

@@ -1,0 +1,163 @@
+diff --git a/portal/b1_stats.py b/portal/b1_stats.py
+index 078b374..87024cf 100644
+--- a/portal/b1_stats.py
++++ b/portal/b1_stats.py
+@@ -1,8 +1,8 @@
+ from typing import TypedDict
+ 
+-from django.db.models import Count
++from django.db.models import Count, Q
+ 
+-from portal.models import Course, Organization
++from portal.models import Course
+ 
+ 
+ class CourseSummary(TypedDict):
+@@ -14,27 +14,29 @@ class CourseSummary(TypedDict):
+ 
+ 
+ def get_org_course_summaries(organization_id: int) -> list[CourseSummary]:
+-    # BUG 1: Joining tags AND enrollments without distinct=True multiplies counts,
+-    #        and cancelled enrollments are wrongly counted too.
+-    # BUG 2: Querying Organization inside the loop causes N+1 SQL queries.
++    # A single query: select_related avoids the per-course Organization lookup,
++    # distinct=True prevents the cartesian product between the tags and
++    # enrollments joins, and the filter restricts enrollments to confirmed ones.
+     qs = (
+         Course.objects.filter(organization_id=organization_id)
++        .select_related("organization")
+         .annotate(
+-            tag_count=Count("tags"),
+-            confirmed_enrollment_count=Count("enrollments"),
++            tag_count=Count("tags", distinct=True),
++            confirmed_enrollment_count=Count(
++                "enrollments",
++                filter=Q(enrollments__status="confirmed"),
++                distinct=True,
++            ),
+         )
+         .order_by("id")
+     )
+-    results: list[CourseSummary] = []
+-    for c in qs:
+-        org = Organization.objects.get(pk=c.organization_id)
+-        results.append(
+-            {
+-                "course_id": c.id,
+-                "title": c.title,
+-                "org_name": org.name,
+-                "tag_count": int(c.tag_count),
+-                "confirmed_enrollment_count": int(c.confirmed_enrollment_count),
+-            }
+-        )
+-    return results
++    return [
++        {
++            "course_id": c.id,
++            "title": c.title,
++            "org_name": c.organization.name,
++            "tag_count": int(c.tag_count),
++            "confirmed_enrollment_count": int(c.confirmed_enrollment_count),
++        }
++        for c in qs
++    ]
+diff --git a/tests/test_b1_stats.py b/tests/test_b1_stats.py
+new file mode 100644
+index 0000000..d9a1d63
+--- /dev/null
++++ b/tests/test_b1_stats.py
+@@ -0,0 +1,94 @@
++import pytest
++from django.contrib.auth import get_user_model
++from django.db import connection
++from django.test.utils import CaptureQueriesContext
++from django.utils import timezone
++
++from portal.b1_stats import get_org_course_summaries
++from portal.models import Course, Enrollment, Organization, Tag
++
++
++@pytest.mark.django_db
++def test_course_summaries_use_distinct_tags_and_only_confirmed_enrollments() -> None:
++    organization = Organization.objects.create(name="Requested organization")
++    other_organization = Organization.objects.create(name="Other organization")
++    first_tag = Tag.objects.create(slug="first")
++    second_tag = Tag.objects.create(slug="second")
++
++    course_with_tags = Course.objects.create(organization=organization, title="Tags and enrollments")
++    course_without_tags = Course.objects.create(organization=organization, title="Enrollments only")
++    course_without_enrollments = Course.objects.create(organization=organization, title="Tags only")
++    empty_course = Course.objects.create(organization=organization, title="Empty")
++    Course.objects.create(organization=other_organization, title="Must not be returned")
++
++    course_with_tags.tags.add(first_tag, second_tag)
++    course_without_enrollments.tags.add(first_tag)
++
++    enrollment_statuses = (
++        (course_with_tags, Enrollment.STATUS_CONFIRMED),
++        (course_with_tags, Enrollment.STATUS_CONFIRMED),
++        (course_with_tags, Enrollment.STATUS_CANCELLED),
++        (course_without_tags, Enrollment.STATUS_CONFIRMED),
++        (course_without_tags, Enrollment.STATUS_CONFIRMED),
++        (course_without_tags, Enrollment.STATUS_CANCELLED),
++    )
++    for index, (course, status) in enumerate(enrollment_statuses):
++        user = get_user_model().objects.create_user(username=f"enrolled-{index}")
++        Enrollment.objects.create(
++            course=course,
++            user=user,
++            status=status,
++            created_at=timezone.now(),
++        )
++
++    assert get_org_course_summaries(organization.id) == [
++        {
++            "course_id": course_with_tags.id,
++            "title": "Tags and enrollments",
++            "org_name": "Requested organization",
++            "tag_count": 2,
++            "confirmed_enrollment_count": 2,
++        },
++        {
++            "course_id": course_without_tags.id,
++            "title": "Enrollments only",
++            "org_name": "Requested organization",
++            "tag_count": 0,
++            "confirmed_enrollment_count": 2,
++        },
++        {
++            "course_id": course_without_enrollments.id,
++            "title": "Tags only",
++            "org_name": "Requested organization",
++            "tag_count": 1,
++            "confirmed_enrollment_count": 0,
++        },
++        {
++            "course_id": empty_course.id,
++            "title": "Empty",
++            "org_name": "Requested organization",
++            "tag_count": 0,
++            "confirmed_enrollment_count": 0,
++        },
++    ]
++
++
++@pytest.mark.django_db
++def test_course_summaries_use_at_most_two_queries_regardless_of_course_count() -> None:
++    organization = Organization.objects.create(name="Organization with several courses")
++    for index in range(4):
++        Course.objects.create(organization=organization, title=f"Course {index}")
++
++    with CaptureQueriesContext(connection) as queries:
++        summaries = get_org_course_summaries(organization.id)
++
++    assert len(summaries) == 4
++    assert len(queries) <= 2, f"Expected at most 2 SQL queries, got {len(queries)}"
++
++
++@pytest.mark.django_db
++def test_course_summaries_return_empty_list_for_empty_or_missing_organization() -> None:
++    empty_organization = Organization.objects.create(name="Organization without courses")
++
++    assert get_org_course_summaries(empty_organization.id) == []
++    assert get_org_course_summaries(empty_organization.id + 1000) == []

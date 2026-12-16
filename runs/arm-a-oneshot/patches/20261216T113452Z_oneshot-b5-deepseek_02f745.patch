@@ -1,0 +1,74 @@
+diff --git a/portal/b5_forms.py b/portal/b5_forms.py
+index f9e2035..cfc5fee 100644
+--- a/portal/b5_forms.py
++++ b/portal/b5_forms.py
+@@ -1,8 +1,13 @@
+ from datetime import date
+ from typing import TypedDict
+ 
++from django.core.exceptions import ValidationError
++
+ from portal.models import Document
+ 
++ALLOWED_FIELDS = frozenset({"title", "body", "status", "valid_from", "valid_until"})
++VALID_STATUSES = frozenset({Document.STATUS_DRAFT, Document.STATUS_PUBLISHED})
++
+ 
+ class DocumentUpdatePayload(TypedDict, total=False):
+     title: str
+@@ -13,9 +18,53 @@ class DocumentUpdatePayload(TypedDict, total=False):
+ 
+ 
+ def update_document_metadata(doc: Document, payload: DocumentUpdatePayload) -> Document:
+-    # BUG: Partial updates skip cross-field invariants (published requires both dates,
+-    # valid_from <= valid_until, non-empty stripped title/body, no unknown keys, atomic fail).
++    unknown = set(payload) - ALLOWED_FIELDS
++    if unknown:
++        raise ValidationError(
++            {key: f"Unbekanntes Feld: {key!r}." for key in sorted(unknown)}
++        )
++
++    # Effective (resultierender) Zustand: payload ueberschreibt bestehendes doc.
++    title = payload.get("title", doc.title)
++    body = payload.get("body", doc.body)
++    status = payload.get("status", doc.status)
++    valid_from = payload.get("valid_from", doc.valid_from)
++    valid_until = payload.get("valid_until", doc.valid_until)
++
++    errors: dict[str, str] = {}
++
++    if "title" in payload:
++        if not isinstance(title, str) or not title.strip():
++            errors["title"] = "title darf nicht leer sein."
++        else:
++            title = title.strip()
++
++    if "body" in payload:
++        if not isinstance(body, str) or not body.strip():
++            errors["body"] = "body darf nicht leer sein."
++        else:
++            body = body.strip()
++
++    if status not in VALID_STATUSES:
++        errors["status"] = f"Ungueltiger Status: {status!r}."
++
++    if status == Document.STATUS_PUBLISHED and (valid_from is None or valid_until is None):
++        errors["valid_from"] = (
++            "Bei Status 'published' muessen valid_from und valid_until gesetzt sein."
++        )
++
++    if valid_from is not None and valid_until is not None and valid_from > valid_until:
++        errors["valid_until"] = "valid_from muss <= valid_until sein."
++
++    if errors:
++        raise ValidationError(errors)
++
++    # Erst nach erfolgreicher Validierung anwenden (atomarer Fehlerfall).
+     for key, val in payload.items():
++        if key == "title":
++            val = title
++        elif key == "body":
++            val = body
+         setattr(doc, key, val)
+     doc.save()
+     return doc

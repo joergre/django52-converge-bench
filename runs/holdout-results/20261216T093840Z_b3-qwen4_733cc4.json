@@ -1,0 +1,12 @@
+{
+  "run_id": "20261216T093840Z_b3-qwen4_733cc4",
+  "ticket_id": "b3-qwen4",
+  "status": "VERIFIED",
+  "tree_sha": "fe6932138b4e4c02c213bf4b9c58f0e9d5c65a3f",
+  "ticket_prefix": "b3",
+  "ref": "92af9d5f92253ad89e18165e1e01127ad5c577a0",
+  "holdout_passed": true,
+  "returncode": 0,
+  "stdout": ".                                                                        [100%]\n1 passed in 0.07s\n",
+  "stderr": ""
+}

@@ -1,0 +1,21 @@
+{
+  "run_id": "20261216T113539Z_oneshot-b1-qwen4_941bd1",
+  "ticket_id": "b1-oneshot-qwen4",
+  "ticket_prefix": "b1",
+  "arm": "oneshot-qwen4",
+  "profile": "code-implementierer-qwen4",
+  "base_commit": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "commit_sha": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "changed": false,
+  "agent_rc": 1,
+  "duration_s": 173.914,
+  "d1_passed": true,
+  "d1_rc": 0,
+  "ref": "62bca1c1f4fb60230299223f1bc159692f7c15d4",
+  "holdout_passed": false,
+  "returncode": 1,
+  "stdout": "um: int,\n        exact: bool = True,\n        connection: Any | None = None,\n        info: str | None = None,\n        *,\n        using: str | None = None,\n    ) -> Generator[django.test.utils.CaptureQueriesContext]:\n        from django.db import connection as default_conn, connections\n        from django.test.utils import CaptureQueriesContext\n    \n        if connection and using:\n            raise ValueError('The \"connection\" and \"using\" parameter cannot be used together')\n    \n        if connection is not None:\n            conn = connection\n        elif using is not None:\n            conn = connections[using]\n        else:\n            conn = default_conn\n    \n        verbose = config.getoption(\"verbose\") > 0\n        with CaptureQueriesContext(conn) as context:\n            yield context\n            num_performed = len(context)\n            if exact:\n                failed = num != num_performed\n            else:\n                failed = num_performed > num\n            if failed:\n                msg = f\"Expected to perform {num} queries \"\n                if not exact:\n                    msg += \"or less \"\n                verb = \"was\" if num_performed == 1 else \"were\"\n                msg += f\"but {num_performed} {verb} done\"\n                if info:\n                    msg += f\"\\n{info}\"\n                if verbose:\n                    sqls = (q[\"sql\"] for q in context.captured_queries)\n                    msg += \"\\n\\nQueries:\\n========\\n\\n\" + \"\\n\\n\".join(sqls)\n                else:\n                    msg += \" (add -v option to show queries)\"\n>               pytest.fail(msg)\nE               Failed: Expected to perform 2 queries or less but 18 were done (add -v option to show queries)\n\n/opt/codebox/venvs/django52/lib/python3.14/site-packages/pytest_django/fixtures.py:727: Failed\n=========================== short test summary info ============================\nFAILED tests/test_holdout_b1.py::test_holdout_b1_no_cartesian_multiplication_and_max_2_queries\n1 failed in 0.08s\n",
+  "stderr": "",
+  "real_d1_passed": true,
+  "real_d1_rc": 0
+}

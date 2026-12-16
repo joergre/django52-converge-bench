@@ -1,0 +1,133 @@
+diff --git a/portal/b4_reporting.py b/portal/b4_reporting.py
+index d941003..8af75f0 100644
+--- a/portal/b4_reporting.py
++++ b/portal/b4_reporting.py
+@@ -1,18 +1,26 @@
+ from __future__ import annotations
+ 
+-from datetime import date
++from datetime import UTC, date, datetime, time, timedelta
++from zoneinfo import ZoneInfo
+ 
+ from django.db.models import QuerySet
+ 
+ from portal.models import Enrollment
+ 
++_BERLIN = ZoneInfo("Europe/Berlin")
++
+ 
+ def get_berlin_daily_enrollments(organization_id: int, target_day: date) -> QuerySet:
+-    # BUG: UTC year/month/day filter ignores Europe/Berlin local midnight across DST switches
+-    # and forgets to filter only STATUS_CONFIRMED ordered by ('created_at', 'id').
++    # Compute the local Berlin day boundaries using ZoneInfo so DST switches are
++    # handled exactly (23-hour / 25-hour days) instead of fixed 24h offsets.
++    start_local = datetime.combine(target_day, time.min, tzinfo=_BERLIN)
++    end_local = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=_BERLIN)
++    start_utc = start_local.astimezone(UTC)
++    end_utc = end_local.astimezone(UTC)
++
+     return Enrollment.objects.filter(
+         course__organization_id=organization_id,
+-        created_at__year=target_day.year,
+-        created_at__month=target_day.month,
+-        created_at__day=target_day.day,
+-    )
++        status=Enrollment.STATUS_CONFIRMED,
++        created_at__gte=start_utc,
++        created_at__lt=end_utc,
++    ).order_by("created_at", "id")
+diff --git a/tests/test_b4_berlin_daily_enrollments.py b/tests/test_b4_berlin_daily_enrollments.py
+new file mode 100644
+index 0000000..d20f5ea
+--- /dev/null
++++ b/tests/test_b4_berlin_daily_enrollments.py
+@@ -0,0 +1,89 @@
++from datetime import UTC, date, datetime, time, timedelta
++from zoneinfo import ZoneInfo
++
++import pytest
++from django.contrib.auth import get_user_model
++from django.db.models import QuerySet
++from django.utils import timezone
++
++from portal.b4_reporting import get_berlin_daily_enrollments
++from portal.models import Course, Enrollment, Organization
++
++pytestmark = pytest.mark.django_db
++
++
++def _create_enrollment(
++    *,
++    organization: Organization,
++    username: str,
++    local_created_at: datetime,
++    status: str = Enrollment.STATUS_CONFIRMED,
++) -> Enrollment:
++    course = Course.objects.create(organization=organization, title=username)
++    user = get_user_model().objects.create_user(username=username)
++    return Enrollment.objects.create(
++        course=course,
++        user=user,
++        status=status,
++        created_at=local_created_at.astimezone(UTC),
++    )
++
++
++@pytest.mark.parametrize(
++    "target_day",
++    [
++        date(2026, 1, 15),
++        date(2026, 3, 29),  # 23-hour day: CEST starts.
++        date(2026, 10, 25),  # 25-hour day: CET starts.
++    ],
++)
++def test_daily_enrollments_use_exact_berlin_boundaries_status_and_order(target_day: date) -> None:
++    organization = Organization.objects.create(name="Requested organization")
++    other_organization = Organization.objects.create(name="Other organization")
++    berlin = ZoneInfo("Europe/Berlin")
++    start = datetime.combine(target_day, time.min, tzinfo=berlin)
++    end = datetime.combine(target_day + timedelta(days=1), time.min, tzinfo=berlin)
++
++    # Insert out of order so the result cannot accidentally satisfy the ordering requirement by primary key.
++    last = _create_enrollment(
++        organization=organization,
++        username="last-instant",
++        local_created_at=end - timedelta(microseconds=1),
++    )
++    first = _create_enrollment(
++        organization=organization,
++        username="first-at-midnight",
++        local_created_at=start,
++    )
++    same_instant_higher_id = _create_enrollment(
++        organization=organization,
++        username="second-at-midnight",
++        local_created_at=start,
++    )
++    _create_enrollment(
++        organization=organization,
++        username="before-local-midnight",
++        local_created_at=start - timedelta(microseconds=1),
++    )
++    _create_enrollment(
++        organization=organization,
++        username="next-local-midnight",
++        local_created_at=end,
++    )
++    _create_enrollment(
++        organization=organization,
++        username="cancelled",
++        local_created_at=start + timedelta(hours=12),
++        status=Enrollment.STATUS_CANCELLED,
++    )
++    _create_enrollment(
++        organization=other_organization,
++        username="other-organization",
++        local_created_at=start + timedelta(hours=12),
++    )
++
++    # An active non-Berlin timezone must not change the explicitly requested Berlin calendar day.
++    with timezone.override("UTC"):
++        result = get_berlin_daily_enrollments(organization.id, target_day)
++        assert isinstance(result, QuerySet)
++        assert list(result.values_list("id", flat=True)) == [first.id, same_instant_higher_id.id, last.id]

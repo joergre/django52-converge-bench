@@ -1,0 +1,12 @@
+{
+  "run_id": "20261216T205131Z_b2-m4rev_8c94ac",
+  "ticket_id": "b2-m4rev",
+  "status": "VERIFIED",
+  "tree_sha": "9cd428d55bd63e47e1337ed5bde5a798e0b46c40",
+  "ticket_prefix": "b2",
+  "ref": "8f17f423418055d88d7f7cf0f8aa60eea307178c",
+  "holdout_passed": true,
+  "returncode": 0,
+  "stdout": ".                                                                        [100%]\n1 passed in 0.08s\n",
+  "stderr": ""
+}
